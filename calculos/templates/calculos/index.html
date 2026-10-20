@@ -1,4 +1,5 @@
 {% extends "calculos/base.html" %}
+{% load calculos_extras %}
 {% load static %}
 
 {% block title %}Menu Principal - M.J. Structural Tools{% endblock %}
@@ -10,10 +11,9 @@
     <section class="home-hero">
         <div class="home-hero-inner">
             <h1>M.J. Structural Tools</h1>
-            <h2>Ferramenta de Dimensionamento dos Elementos Estruturais</h2>
+            <h2>Análise e Dimensionamento de Secções Transversais em Betão Armado</h2>
             <span class="home-hero-divider" aria-hidden="true"></span>
-            <p>Aplicação para o dimensionamento de elementos em betão armado com base nas Normas Europeias
-                (Eurocódigos).</p>
+            <p>Ferramenta de apoio ao estudo do dimensionamento de vigas à flexão simples e de pilares à flexão composta, segundo os modelos de cálculo implementados.</p>
         </div>
     </section>
 
@@ -32,8 +32,7 @@
             </div>
             <div class="home-module-body">
                 <h3>Dimensionar Viga</h3>
-                <p>Dimensionamento de vigas em betão armado à flexão simples, com verificações ao Estado Limite Último,
-                    de acordo com o Eurocódigo 2 (EN 1992-1-1).</p>
+                <p>Dimensionamento das áreas de armadura requeridas e determinação do momento resistente de secções de viga em betão armado.</p>
                 <a href="{% url 'viga_dimensionamento' %}" class="home-module-action action-green">
                     <i class="fa-solid fa-arrow-right"></i>
                     <span>Aceder ao Dimensionamento</span>
@@ -54,8 +53,7 @@
             </div>
             <div class="home-module-body">
                 <h3>Dimensionar Pilar</h3>
-                <p>Dimensionamento de pilares em betão armado, incluindo verificação à esbelteza, de acordo com o
-                    Eurocódigo 2 (EN 1992-1-1).</p>
+                <p>Dimensionamento de pilares retangulares em flexão composta com compressão, considerando a compatibilidade de deformações e o equilíbrio das forças internas.</p>
                 <a href="{% url 'pilar_dimensionamento' %}" class="home-module-action action-blue">
                     <i class="fa-solid fa-arrow-right"></i>
                     <span>Aceder ao Dimensionamento</span>
@@ -63,32 +61,7 @@
             </div>
         </article>
 
-        <article class="home-module-card home-module-footing is-unavailable">
-            <div class="home-module-visual" aria-hidden="true">
-                <img src="{% static 'calculos/sapata.jpg' %}" alt="Sapata"
-                    style="width: 100%; height: 210px; object-fit: cover;">
-            </div>
-            <div class="home-module-icon home-module-icon-muted">
-                <svg viewBox="0 0 24 24">
-                    <path d="M10 3h4v9h-4z" />
-                    <path d="m10 12-6 8h16l-6-8z" />
-                    <path d="M2 21h20" />
-                </svg>
-            </div>
-            <div class="home-module-body">
-                <div class="home-module-title-row">
-                    <h3>Sapata</h3>
-                    <span class="home-status-badge">Em desenvolvimento</span>
-                </div>
-                <p>O dimensionamento de sapatas não se encontra disponível nesta versão da aplicação. Esta
-                    funcionalidade poderá ser integrada numa versão futura.</p>
-                <a href="{% url 'sapata_modulo' %}" class="home-module-action action-disabled"
-                    title="Abrir informação sobre este módulo">
-                    <i class="fa-solid fa-lock"></i>
-                    <span>Módulo não disponível</span>
-                </a>
-            </div>
-        </article>
+
     </section>
 
     <section class="home-info-strip" id="sobre" aria-label="Informação da aplicação">
@@ -96,22 +69,21 @@
             <span class="home-info-icon"><i class="fa-regular fa-file-lines"></i></span>
             <div>
                 <h4>Normas de Referência</h4>
-                <p>EN 1992-1-1<br>EN 1992-1-2</p>
+                <p>EN 1992-1-1</p>
             </div>
         </div>
         <div class="home-info-item">
             <span class="home-info-icon"><i class="fa-solid fa-gears"></i></span>
             <div>
                 <h4>Funcionalidades</h4>
-                <p>Cálculo automático<br>Verificações normativas<br>Relatórios PDF<br>Representação gráfica</p>
+                <p>Dimensionamento de vigas e pilares<br>Momento resistente de vigas<br>Memórias de cálculo, gráficos e relatórios PDF<br>Histórico de cálculos</p>
             </div>
         </div>
         <div class="home-info-item">
             <span class="home-info-icon"><i class="fa-solid fa-shield-halved"></i></span>
             <div>
                 <h4>Objetivo</h4>
-                <p>Apoiar o projeto e estudo de elementos estruturais em betão armado, com base em métodos europeus e
-                    rigor técnico.</p>
+                <p>Apoiar o estudo de vigas e pilares de betão armado, com indicação explícita das hipóteses do cálculo e dos limites de cada módulo.</p>
             </div>
         </div>
         <div class="home-info-item">

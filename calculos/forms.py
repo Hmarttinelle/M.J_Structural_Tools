@@ -7,8 +7,9 @@ class SystemConfigurationForm(forms.ModelForm):
     """
     Formulário de configuração visual da aplicação.
 
-    Os dois campos de imagem são declarados explicitamente para garantir que
-    são sempre ligados a request.FILES e disponibilizados no template.
+    Esta edição utiliza exclusivamente a configuração visual.
+    As colunas históricas mantêm-se no modelo da base
+    de dados para permitir atualizar instalações existentes sem apagar dados.
     """
 
     background_image = forms.ImageField(
@@ -58,3 +59,4 @@ class SystemConfigurationForm(forms.ModelForm):
                 }
             ),
         }
+

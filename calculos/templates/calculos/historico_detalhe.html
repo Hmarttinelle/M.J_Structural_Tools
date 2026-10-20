@@ -1,13 +1,18 @@
 {% extends "calculos/base.html" %}
-{% load static %}
+{% load calculos_extras %}
+{% load static calculos_extras %}
 
 {% block title %}Detalhe do Cálculo - {{ calculo.elemento }}{% endblock %}
 
 {% block content %}
-
-
 <div class="detail-page engineering-page">
-    <div class="page-breadcrumb"><a href="{% url 'pagina_inicial' %}"><i class="fa-solid fa-house"></i> Menu Principal</a><i class="fa-solid fa-chevron-right"></i><a href="{% url 'historico_calculos' %}">Histórico</a><i class="fa-solid fa-chevron-right"></i><span>Detalhe</span></div>
+    <div class="page-breadcrumb">
+        <a href="{% url 'pagina_inicial' %}"><i class="fa-solid fa-house"></i> Menu Principal</a>
+        <i class="fa-solid fa-chevron-right"></i>
+        <a href="{% url 'historico_calculos' %}">Histórico</a>
+        <i class="fa-solid fa-chevron-right"></i><span>Detalhe</span>
+    </div>
+
     <div class="detail-topbar">
         <a href="{% url 'historico_calculos' %}" class="back-link" style="margin-bottom:0;">
             <i class="fa-solid fa-arrow-left"></i> Voltar ao Histórico
@@ -15,16 +20,28 @@
         <a href="{% url 'gerar_relatorio_pdf' calculo.id %}" class="btn-secundario" target="_blank">
             <i class="fa-solid fa-file-pdf"></i> Gerar Relatório PDF
         </a>
+        <a href="{% url 'gerar_relatorio_pdf' calculo.id %}?download=1" class="btn-secundario" title="Guardar PDF com nome e ID do registo">
+            <i class="fa-solid fa-download"></i> Guardar PDF
+        </a>
     </div>
 
     <div class="detail-heading engineering-header detail-engineering-header">
         <div class="engineering-header-icon"><i class="fa-solid fa-file-lines"></i></div>
-        <div><h1>Detalhe do Cálculo — {{ calculo.elemento }}</h1>
-        <p><i class="fa-regular fa-calendar"></i> {{ calculo.timestamp|date:"d/m/Y H:i:s" }} &nbsp; · &nbsp; Registo #{{ calculo.id }}</p></div>
+        <div>
+            {% if calculo.elemento == 'Viga' and calculo.modo_calculo == 'momento_resistente' %}
+                <h1>Detalhe do Cálculo - Viga, Momento Resistente</h1>
+            {% else %}
+                <h1>Detalhe do Cálculo - {{ calculo.elemento }}</h1>
+            {% endif %}
+            <p><i class="fa-regular fa-calendar"></i> {{ calculo.timestamp|date:"d/m/Y H:i:s" }} &nbsp; · &nbsp; Registo #{{ calculo.id }}</p>
+        </div>
     </div>
 
     <section class="detail-card">
-        <div class="technical-card-heading compact"><div><span class="eyebrow">Dados de entrada</span><h2>Parâmetros do cálculo</h2></div><i class="fa-solid fa-keyboard card-heading-icon"></i></div>
+        <div class="technical-card-heading compact">
+            <div><span class="eyebrow">Dados de entrada</span><h2>Parâmetros do cálculo</h2></div>
+            <i class="fa-solid fa-keyboard card-heading-icon"></i>
+        </div>
         <div class="input-grid">
             {% for item in calculo.input_data_formatado %}
                 <div class="input-item">
@@ -41,92 +58,126 @@
     </section>
 
     <section class="detail-card result-box">
-        <div class="technical-card-heading compact"><div><span class="eyebrow">Resultado final</span><h2>Verificação e armadura</h2></div><i class="fa-solid fa-circle-check card-heading-icon success-icon"></i></div>
+        <div class="technical-card-heading compact">
+            <div>
+                <span class="eyebrow">Resultado final</span>
+                {% if calculo.elemento == 'Viga' and calculo.modo_calculo == 'momento_resistente' %}
+                    <h2>Momento resistente da secção</h2>
+                {% else %}
+                    <h2>Verificação e armadura</h2>
+                {% endif %}
+            </div>
+            <i class="fa-solid fa-circle-check card-heading-icon success-icon"></i>
+        </div>
+
         <p><strong>{{ calculo.resultado_final.mensagem }}</strong></p>
 
         {% if calculo.resultado_final.status == 'Sucesso' %}
-            {% if calculo.elemento == 'Viga' %}
-                {% if calculo.resultado_final.tipo_secao == 'armadura_compressao' %}
+            {% if calculo.elemento == 'Viga' and calculo.modo_calculo == 'momento_resistente' %}
+                <div class="result-main">
+                    M<sub>Rd</sub> = {{ calculo.resultado_final.estado_resistente.M_Rd_kNm|num2 }} kNm
+                </div>
+                <div class="result-grid">
+                    <div class="result-metric"><small>A<sub>st</sub></small>{{ calculo.resultado_final.entrada.Ast_cm2|num2 }} cm²</div>
+                    {% if calculo.resultado_final.entrada.Asc_cm2 > 0 %}
+                        <div class="result-metric"><small>A<sub>sc</sub></small>{{ calculo.resultado_final.entrada.Asc_cm2|num2 }} cm²</div>
+                    {% endif %}
+                    <div class="result-metric"><small>d</small>{{ calculo.resultado_final.entrada.d_cm|num2 }} cm</div>
+                    <div class="result-metric"><small>X</small>{{ calculo.resultado_final.estado_resistente.X_cm|num2 }} cm</div>
+                    <div class="result-metric"><small>X/d</small>{{ calculo.resultado_final.estado_resistente.xi|num2 }}{% if calculo.resultado_final.verificacoes.verificacao_ductilidade %} ≤ 0,45{% else %} > 0,45, condição informativa{% endif %}</div>
+                    <div class="result-metric"><small>z</small>{{ calculo.resultado_final.estado_resistente.z_cm|num2 }} cm</div>
+                    <div class="result-metric"><small>ε<sub>st</sub></small>{{ calculo.resultado_final.apresentacao.epsilon_st_permille|num4 }} ‰</div>
+                    <div class="result-metric"><small>ε<sub>yd</sub></small>{{ calculo.resultado_final.apresentacao.epsilon_yd_permille|num4 }} ‰</div>
+                    <div class="result-metric"><small>σ<sub>st</sub></small>{{ calculo.resultado_final.estado_resistente.sigma_st_MPa|num2 }} MPa</div>
+                    {% if calculo.resultado_final.verificacoes.M_Ed_fornecido %}
+                        <div class="result-metric"><small>M<sub>Ed</sub></small>{{ calculo.resultado_final.entrada.M_Ed_kNm|num2 }} kNm</div>
+                        <div class="result-metric"><small>Verificação</small>{% if calculo.resultado_final.verificacoes.verificacao_resistente %}Satisfeita{% else %}Não satisfeita{% endif %}</div>
+                        <div class="result-metric"><small>Utilização</small>{{ calculo.resultado_final.verificacoes.utilizacao_pct|num2 }} %</div>
+                    {% endif %}
+                </div>
+
+            {% elif calculo.elemento == 'Viga' %}
+                <div class="result-main">
+                    Armadura de tração: {{ calculo.resultado_final.armaduras_fornecidas.tracao.combinacao_str }}
+                    ({{ calculo.resultado_final.armaduras_fornecidas.Ast_prov_cm2|num2 }} cm²)
+                </div>
+                {% if calculo.resultado_final.armaduras_fornecidas.compressao_resistente %}
                     <div class="result-main">
-                        Tração: {{ calculo.resultado_final.combinacao_final }}
-                        ({{ calculo.resultado_final.As_final_cm2 }} cm²)
-                    </div>
-                    <div class="result-main">
-                        Compressão: {{ calculo.resultado_final.combinacao_compressao }}
-                        ({{ calculo.resultado_final.Asc_final_cm2 }} cm²)
+                        Armadura de compressão: {{ calculo.resultado_final.armaduras_fornecidas.superior.combinacao_str }}
+                        ({{ calculo.resultado_final.armaduras_fornecidas.Asc_prov_cm2|num2 }} cm²)
                     </div>
                 {% else %}
                     <div class="result-main">
-                        Armadura de tração: {{ calculo.resultado_final.combinacao_final }}
-                        ({{ calculo.resultado_final.As_final_cm2 }} cm²)
+                        Armadura superior de montagem: {{ calculo.resultado_final.armaduras_fornecidas.superior.combinacao_str }}
                     </div>
                 {% endif %}
-
                 <div class="result-grid">
-                    {% if calculo.resultado_final.M_Rd_kNm != None %}
-                    <div class="result-metric"><small>M<sub>Rd</sub></small>{{ calculo.resultado_final.M_Rd_kNm }} kNm</div>
+                    <div class="result-metric"><small>A<sub>st,req</sub></small>{{ calculo.resultado_final.solucao_teorica.Ast_req_cm2|num2 }} cm²</div>
+                    {% if calculo.resultado_final.armaduras_fornecidas.compressao_resistente %}
+                        <div class="result-metric"><small>A<sub>sc,req</sub></small>{{ calculo.resultado_final.solucao_teorica.Asc_req_cm2|num2 }} cm²</div>
                     {% endif %}
-                    {% if calculo.resultado_final.xi_final != None %}
-                    <div class="result-metric"><small>x/d</small>{{ calculo.resultado_final.xi_final }}</div>
-                    {% endif %}
-                    {% if calculo.resultado_final.As_req_cm2 != None %}
-                    <div class="result-metric"><small>A<sub>s,req</sub></small>{{ calculo.resultado_final.As_req_cm2 }} cm²</div>
-                    {% endif %}
+                    <div class="result-metric"><small>X</small>{{ calculo.resultado_final.estado_resistente_final.X_cm|num2 }} cm</div>
+                    <div class="result-metric"><small>M<sub>Rd</sub></small>{{ calculo.resultado_final.verificacao_final.M_Rd_kNm|num2 }} kNm</div>
+                    <div class="result-metric"><small>X/d</small>{{ calculo.resultado_final.verificacao_final.xi|num2 }}{% if calculo.resultado_final.verificacao_final.verificacao_ductilidade %} ≤ 0,45{% else %} > 0,45{% endif %}</div>
+                    <div class="result-metric"><small>Utilização</small>{{ calculo.resultado_final.verificacao_final.utilizacao_pct|num2 }} %</div>
+                    <div class="result-metric"><small>Verificação resistente</small>{% if calculo.resultado_final.verificacao_final.verificacao_resistente %}Satisfeita{% else %}Não satisfeita{% endif %}</div>
                 </div>
 
-            {% elif calculo.elemento == 'Pilar' %}
+            {% elif calculo.elemento == 'Pilar' and calculo.resultado_final.tipo_calculo == 'flexao_composta_com_compressao' %}
                 <div class="result-main">
-                    Armadura a adotar: {{ calculo.resultado_final.combinacao_final }}
-                    ({{ calculo.resultado_final.As_final_cm2 }} cm²)
+                    Face comprimida: {{ calculo.resultado_final.armaduras.face_comprimida.combinacao_str }}
+                    (A<sub>sc,prov</sub> = {{ calculo.resultado_final.armaduras.Asc_prov_cm2|num2 }} cm²)
                 </div>
-
+                <div class="result-main">
+                    Face oposta: {{ calculo.resultado_final.armaduras.face_oposta.combinacao_str }}
+                    (A<sub>st,prov</sub> = {{ calculo.resultado_final.armaduras.Ast_prov_cm2|num2 }} cm²)
+                </div>
                 <div class="result-grid">
-                    {% if calculo.resultado_final.l0_m != None %}
-                    <div class="result-metric"><small>l₀</small>{{ calculo.resultado_final.l0_m|floatformat:3 }} m</div>
-                    {% endif %}
-                    {% if calculo.resultado_final.classificacao %}
-                    <div class="result-metric"><small>Classificação</small>{{ calculo.resultado_final.classificacao }}</div>
-                    {% endif %}
-                    {% if calculo.resultado_final.lambda != None %}
-                    <div class="result-metric"><small>λ</small>{{ calculo.resultado_final.lambda|floatformat:2 }}</div>
-                    {% endif %}
-                    {% if calculo.resultado_final.lambda_lim != None %}
-                    <div class="result-metric"><small>λ<sub>lim</sub></small>{{ calculo.resultado_final.lambda_lim|floatformat:2 }}</div>
-                    {% endif %}
-
-                    {% if calculo.resultado_final.usar_momentos_extremidade %}
-                        <div class="result-metric"><small>M₀₁,an</small>{{ calculo.resultado_final.M_01_analise_kNm|floatformat:2 }} kNm</div>
-                        <div class="result-metric"><small>M₀₂,an</small>{{ calculo.resultado_final.M_02_analise_kNm|floatformat:2 }} kNm</div>
-                        <div class="result-metric"><small>M₀₁ com imperfeição</small>{{ calculo.resultado_final.M_01_kNm|floatformat:2 }} kNm</div>
-                        <div class="result-metric"><small>M₀₂ com imperfeição</small>{{ calculo.resultado_final.M_02_kNm|floatformat:2 }} kNm</div>
-                        <div class="result-metric"><small>rₘ (análise)</small>{{ calculo.resultado_final.r_m|floatformat:4 }}</div>
-                        <div class="result-metric"><small>C</small>{{ calculo.resultado_final.C_esbelteza|floatformat:4 }}</div>
-                        <div class="result-metric"><small>M₀e</small>{{ calculo.resultado_final.M0e_kNm|floatformat:2 }} kNm</div>
-                    {% elif calculo.resultado_final.M0_Ed_kNm != None %}
-                        <div class="result-metric"><small>M<sub>0Ed</sub></small>{{ calculo.resultado_final.M0_Ed_kNm|floatformat:2 }} kNm</div>
-                    {% endif %}
-
-                    {% if calculo.resultado_final.M2_kNm != None %}
-                    <div class="result-metric"><small>M₂</small>{{ calculo.resultado_final.M2_kNm|floatformat:2 }} kNm</div>
-                    {% endif %}
-                    {% if calculo.resultado_final.M_Ed_total_kNm != None %}
-                    <div class="result-metric"><small>M<sub>Ed,total</sub></small>{{ calculo.resultado_final.M_Ed_total_kNm|floatformat:2 }} kNm</div>
-                    {% endif %}
-                    {% if calculo.resultado_final.usar_momentos_extremidade and calculo.resultado_final.termo_momento_governante %}
-                    <div class="result-metric"><small>Termo governante</small>{{ calculo.resultado_final.termo_momento_governante }}</div>
-                    {% endif %}
-                    {% if calculo.resultado_final.M_Rd_kNm != None %}
-                    <div class="result-metric"><small>M<sub>Rd</sub></small>{{ calculo.resultado_final.M_Rd_kNm|floatformat:2 }} kNm</div>
-                    {% endif %}
-                    {% if calculo.resultado_final.N_Rd_kN != None %}
-                    <div class="result-metric"><small>N<sub>Rd</sub></small>{{ calculo.resultado_final.N_Rd_kN|floatformat:2 }} kN</div>
-                    {% endif %}
+                    <div class="result-metric"><small>X do dimensionamento</small>{{ calculo.resultado_final.solucao_teorica.X_cm|num2 }} cm</div>
+                    <div class="result-metric"><small>A<sub>s,req</sub></small>{{ calculo.resultado_final.solucao_teorica.As_req_cm2|num2 }} cm²</div>
+                    <div class="result-metric"><small>X resistente</small>{{ calculo.resultado_final.verificacao_resistente.X_cm|num2 }} cm</div>
+                    <div class="result-metric"><small>M<sub>Rd</sub></small>{{ calculo.resultado_final.verificacao_resistente.M_Rd_kNm|num2 }} kNm</div>
+                    <div class="result-metric"><small>Utilização</small>{{ calculo.resultado_final.verificacao_resistente.utilizacao_momento_pct|num2 }} %</div>
+                    <div class="result-metric"><small>Verificação</small>{% if calculo.resultado_final.verificacao_resistente.verificacao_resistente %}Satisfeita{% else %}Não satisfeita{% endif %}</div>
                 </div>
+
             {% endif %}
+        {% elif calculo.elemento == 'Pilar' and calculo.resultado_final.status == 'Parcial' %}
+            <div class="result-main">Dimensionamento — áreas requeridas</div>
+            <div class="result-grid">
+                <div class="result-metric"><small>Excentricidade e</small>{{ calculo.resultado_final.solicitacoes.e_cm|num2 }} cm</div>
+                <div class="result-metric"><small>Eixo neutro X</small>{{ calculo.resultado_final.solucao_teorica.X_cm|num2 }} cm</div>
+                <div class="result-metric"><small>A<sub>sc,req</sub></small>{{ calculo.resultado_final.solucao_teorica.Asc_req_cm2|num2 }} cm²</div>
+                <div class="result-metric"><small>A<sub>st,req</sub></small>{{ calculo.resultado_final.solucao_teorica.Ast_req_cm2|num2 }} cm²</div>
+                
+                
+            </div>
+        {% elif calculo.elemento == 'Viga' and calculo.resultado_final.status == 'Parcial' %}
+            <div class="result-main">Dimensionamento — áreas requeridas</div>
+            <div class="result-grid">
+                <div class="result-metric"><small>A<sub>st,req</sub></small>{{ calculo.resultado_final.solucao_teorica.Ast_req_cm2|num2 }} cm²</div>
+                <div class="result-metric"><small>A<sub>sc,req</sub></small>{{ calculo.resultado_final.solucao_teorica.Asc_req_cm2|num2 }} cm²</div>
+                <div class="result-metric"><small>A<sub>s,total</sub></small>{{ calculo.resultado_final.solucao_teorica.As_total_req_cm2|num2 }} cm²</div>
+                <div class="result-metric"><small>Eixo neutro do dimensionamento</small>{{ calculo.resultado_final.solucao_teorica.X_cm|num2 }} cm</div>
+                
+                
+            </div>
         {% endif %}
     </section>
 
-    {% if calculo.desenho_svg %}
+    {% if calculo.resultado_final.secao_deformacoes_svg %}
+    <section class="detail-card visual-container">
+        <div class="technical-card-heading compact">
+            <div><span class="eyebrow">Secção e compatibilidade</span><h2>Secção transversal e deformações</h2></div>
+        </div>
+        <div id="historico-secao-deformacoes" class="secao-deformacoes-unificada">{{ calculo.resultado_final.secao_deformacoes_svg|safe }}</div>
+        <div class="export-row">
+            <button type="button" class="btn-secundario" onclick="exportarSVG('historico-secao-deformacoes','secao_deformacoes.svg')"><i class="fa-solid fa-file-image"></i> Exportar SVG</button>
+        </div>
+    </section>
+    {% endif %}
+
+    {% if calculo.desenho_svg and not calculo.resultado_final.secao_deformacoes_svg %}
     <section class="detail-card visual-container">
         <div class="technical-card-heading compact"><div><span class="eyebrow">Secção</span><h2>Representação gráfica</h2></div></div>
         <div id="desenho-container" class="section-svg">
@@ -139,6 +190,51 @@
             </button>
         </div>
     </section>
+    {% endif %}
+
+    {% if calculo.elemento == 'Viga' %}
+        {% if calculo.resultado_final.diagrama_deformacoes_svg and not calculo.resultado_final.secao_deformacoes_svg %}
+        <section class="detail-card visual-container">
+            <div class="technical-card-heading compact"><div><span class="eyebrow">Compatibilidade</span><h2>Deformações</h2></div></div>
+            <div id="deformacoes-viga-container" class="materials-svg">{{ calculo.resultado_final.diagrama_deformacoes_svg|safe }}</div>
+            <div class="export-row"><button type="button" class="btn-secundario" onclick="exportarSVG('deformacoes-viga-container', 'deformacoes_viga.svg')"><i class="fa-solid fa-file-image"></i> Exportar SVG</button></div>
+        </section>
+        {% endif %}
+        {% if calculo.resultado_final.diagrama_tensoes_svg %}
+        <section class="detail-card visual-container">
+            <div class="technical-card-heading compact"><div><span class="eyebrow">Estado resistente</span><h2>{% if calculo.resultado_final.status == 'Parcial' %}Tensões do dimensionamento{% else %}Tensões{% endif %}</h2></div></div>
+            <div id="tensoes-viga-container" class="materials-svg">{{ calculo.resultado_final.diagrama_tensoes_svg|safe }}</div>
+            <div class="export-row"><button type="button" class="btn-secundario" onclick="exportarSVG('tensoes-viga-container', 'tensoes_viga.svg')"><i class="fa-solid fa-file-image"></i> Exportar SVG</button></div>
+        </section>
+        {% endif %}
+        {% if calculo.resultado_final.diagrama_forcas_svg %}
+        <section class="detail-card visual-container">
+            <div class="technical-card-heading compact"><div><span class="eyebrow">Equilíbrio</span><h2>{% if calculo.resultado_final.status == 'Parcial' %}Forças do dimensionamento{% else %}Forças internas{% endif %}</h2></div></div>
+            <div id="forcas-viga-container" class="materials-svg">{{ calculo.resultado_final.diagrama_forcas_svg|safe }}</div>
+            <div class="export-row"><button type="button" class="btn-secundario" onclick="exportarSVG('forcas-viga-container', 'forcas_viga.svg')"><i class="fa-solid fa-file-image"></i> Exportar SVG</button></div>
+        </section>
+        {% endif %}
+    {% endif %}
+
+    {% if calculo.elemento == 'Pilar' and calculo.resultado_final.tipo_calculo == 'flexao_composta_com_compressao' %}
+        {% if calculo.resultado_final.diagrama_deformacoes_svg and not calculo.resultado_final.secao_deformacoes_svg %}
+        <section class="detail-card visual-container">
+            <div class="technical-card-heading compact"><div><span class="eyebrow">Compatibilidade</span><h2>Deformações</h2></div></div>
+            <div class="materials-svg">{{ calculo.resultado_final.diagrama_deformacoes_svg|safe }}</div>
+        </section>
+        {% endif %}
+        {% if calculo.resultado_final.diagrama_tensoes_svg %}
+        <section class="detail-card visual-container">
+            <div class="technical-card-heading compact"><div><span class="eyebrow">Estado resistente</span><h2>Tensões</h2></div></div>
+            <div class="materials-svg">{{ calculo.resultado_final.diagrama_tensoes_svg|safe }}</div>
+        </section>
+        {% endif %}
+        {% if calculo.resultado_final.diagrama_forcas_svg %}
+        <section class="detail-card visual-container">
+            <div class="technical-card-heading compact"><div><span class="eyebrow">Equilíbrio</span><h2>Forças internas</h2></div></div>
+            <div class="materials-svg">{{ calculo.resultado_final.diagrama_forcas_svg|safe }}</div>
+        </section>
+        {% endif %}
     {% endif %}
 
     {% if calculo.resultado_final.graficos_materiais_svg %}

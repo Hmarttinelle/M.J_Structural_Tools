@@ -1,855 +1,1276 @@
 # calculos/services/pilar_service.py
-# Versão v1.2: gráfico do aço coerente com o estado real de tração/compressão.
+# Motor de cálculo do pilar em flexão composta com compressão.
 import math
 
-from . import armadura_service
-
-
-# ==============================================================================
-# PARÂMETROS DO MODELO
-# ==============================================================================
-
-ALPHA_CC = 1.00
-GAMMA_C = 1.50
-GAMMA_S = 1.15
-E_S_MPA = 200000.0
-
-# O modelo resistente implementado nesta versão está limitado a fck <= 50 MPa.
-LAMBDA_BLOCO = 0.80
-ETA_BLOCO = 1.00
-EPSILON_CU2 = 3.5e-3
-EPSILON_C2 = 2.0e-3
-EPSILON_C_HINGE = 1.75e-3
-
-PHI_ESTRIBO_MM = 8.0
-DG_MM = 20.0
-
-# Hipótese associada à interface com um único momento de primeira ordem:
-# após a consideração da imperfeição geométrica e da excentricidade mínima,
-# adota-se M01 = M02 = M0Ed, logo r_m = 1 e C = 0.70.
-C_ESBELTEZA = 0.70
-N_BAL = 0.40
-C_CURVATURA = 10.0
-
-# Critérios numéricos da resolução de N_Rd(x) = N_Ed por bisseção.
-# São critérios de implementação, não parâmetros normativos.
-EQUILIBRIO_AXIAL_MAX_EXPANSOES = 40
-EQUILIBRIO_AXIAL_MAX_ITERACOES = 140
-EQUILIBRIO_AXIAL_TOL_ABS_N = 1.0
-EQUILIBRIO_AXIAL_TOL_REL = 1e-8
-
-# Fatores de comprimento efetivo adotados para os casos idealizados de apoio.
-# O utilizador pode substituir o valor calculado introduzindo l0 manualmente.
-FATORES_COMPRIMENTO_EFETIVO = {
-    "artic-artic": 1.00,
-    "encab-artic": 0.70,
-    "artic-encab": 0.70,
-    "encab-encab": 0.50,
-    "encab-livre": 2.00,
-    "livre-encab": 2.00,
-}
-
-ROTULOS_LIGACAO = {
-    "artic-artic": "Articulado - Articulado",
-    "encab-artic": "Encastrado - Articulado",
-    "artic-encab": "Articulado - Encastrado",
-    "encab-encab": "Encastrado - Encastrado",
-    "encab-livre": "Encastrado - Livre",
-    "livre-encab": "Livre - Encastrado",
-}
 
 
 def _passo(titulo, formula=None, calculo=None):
-    p = {"titulo": titulo}
+    """Cria uma etapa estruturada da memória de cálculo."""
+    passo = {"titulo": titulo}
     if formula:
-        p["formula"] = formula
+        passo["formula"] = formula
     if calculo:
-        p["calculo"] = calculo
-    return p
+        passo["calculo"] = calculo
+    return passo
 
-
-def _resolver_comprimento_efetivo(l_m, cond_ligacao, usar_l0_manual=False, l0_manual_m=None):
-    """Resolve o comprimento efetivo l0 a partir do modo escolhido na interface.
-
-    No modo manual, o comprimento real l não participa no cálculo e pode ser None.
-    """
-    if usar_l0_manual:
-        if l0_manual_m is None:
-            raise ValueError("Indique o comprimento efetivo l₀ quando a opção manual está ativa.")
-        l0_manual_m = float(l0_manual_m)
-        if not math.isfinite(l0_manual_m) or l0_manual_m <= 0:
-            raise ValueError("O comprimento efetivo manual l₀ deve ser positivo e finito.")
-        return l0_manual_m, None, "Introduzido manualmente"
-
-    if l_m is None:
-        raise ValueError("Indique o comprimento real l quando o comprimento efetivo não é introduzido manualmente.")
-    l_m = float(l_m)
-    if not math.isfinite(l_m) or l_m <= 0:
-        raise ValueError("O comprimento real l deve ser positivo e finito.")
-
-    if cond_ligacao not in FATORES_COMPRIMENTO_EFETIVO:
-        raise ValueError("Selecione uma condição de ligação válida para o pilar.")
-
-    beta_l0 = FATORES_COMPRIMENTO_EFETIVO[cond_ligacao]
-    l0_m = beta_l0 * l_m
-    return l0_m, beta_l0, ROTULOS_LIGACAO.get(cond_ligacao, cond_ligacao)
-
-
-def _resolver_fluencia(considerar_fluencia=False, phi_ef=None):
-    """Resolve phi_ef sem impor um valor oculto quando a fluência é desativada."""
-    if not considerar_fluencia:
-        return 0.0
-
-    if phi_ef is None:
-        raise ValueError("Indique φef quando a opção 'Considerar fluência' está ativa.")
-
-    phi_ef = float(phi_ef)
-    if not math.isfinite(phi_ef) or phi_ef < 0:
-        raise ValueError("O coeficiente efetivo de fluência φef deve ser finito e não negativo.")
-    return phi_ef
-
-
-def _validar_entradas(b_mm, h_mm, l0_m, f_ck, f_yk, N_Ed_kN, M_Ed_kNm, c_nom_mm):
-    valores = (b_mm, h_mm, l0_m, f_ck, f_yk, N_Ed_kN, M_Ed_kNm, c_nom_mm)
-    if not all(math.isfinite(float(v)) for v in valores):
-        raise ValueError("Todos os dados de entrada devem ser valores finitos.")
-
-    if b_mm <= 0 or h_mm <= 0:
-        raise ValueError("A largura e a altura da secção devem ser positivas.")
-    if l0_m <= 0:
-        raise ValueError("O comprimento efetivo l₀ deve ser positivo.")
-    if not (0 < f_ck <= 50):
-        raise ValueError("O modelo implementado está limitado a classes de betão com fck ≤ 50 MPa.")
-    if f_yk <= 0:
-        raise ValueError("A resistência característica do aço deve ser positiva.")
-    if N_Ed_kN <= 0:
-        raise ValueError("O esforço axial N_Ed deve ser estritamente positivo.")
-    if M_Ed_kNm < 0:
-        raise ValueError("M_Ed deve ser introduzido como magnitude não negativa do momento de 1.ª ordem.")
-    if c_nom_mm <= 0:
-        raise ValueError("O recobrimento nominal deve ser positivo.")
-
-    if min(b_mm, h_mm) <= 2.0 * (c_nom_mm + PHI_ESTRIBO_MM + 12.0 / 2.0):
-        raise ValueError("A secção não possui espaço suficiente para a armadura mínima considerada pelo módulo.")
-
-
-def _propriedades_basicas(b_mm, h_mm, l0_m, f_ck, f_yk, N_Ed_kN):
-    f_cd = ALPHA_CC * f_ck / GAMMA_C
-    f_yd = f_yk / GAMMA_S
-    Ac_mm2 = b_mm * h_mm
-    i_mm = h_mm / math.sqrt(12.0)
-    lambda_esb = l0_m * 1000.0 / i_mm
-    N_Ed_N = N_Ed_kN * 1000.0
-    n = N_Ed_N / (Ac_mm2 * f_cd)
-    return f_cd, f_yd, Ac_mm2, i_mm, lambda_esb, N_Ed_N, n
-
-
-def _limites_armadura(Ac_mm2, N_Ed_N, f_yd):
-    As_min_1 = 0.10 * N_Ed_N / f_yd
-    As_min_2 = 0.002 * Ac_mm2
-    As_min = max(As_min_1, As_min_2)
-    As_max = 0.04 * Ac_mm2
-    return As_min_1, As_min_2, As_min, As_max
-
-
-def _parametros_estabilidade(
-    As_total_mm2,
-    d_mm,
-    f_ck,
-    f_yd,
-    f_cd,
-    Ac_mm2,
-    n,
-    lambda_esb,
-    l0_m,
-    N_Ed_N,
-    M0_Ed_kNm,
-    phi_ef,
-    C_esbelteza=C_ESBELTEZA,
-    usar_momentos_extremidade=False,
-    M01_kNm=None,
-    M02_kNm=None,
-    M_min_kNm=0.0,
-):
-    """Avalia a esbelteza e os efeitos de 2.ª ordem para uma armadura candidata.
-
-    No modo simples é preservada a formulação histórica da aplicação:
-    M01 = M02 = M0Ed, C = 0,70 e MEd,total = M0Ed + M2.
-
-    No modo avançado, C é obtido a partir da relação entre os momentos de
-    extremidade provenientes da análise. M01 e M02 usados no momento final já
-    incluem a imperfeição geométrica aplicada numa única direção. Para pilares
-    esbeltos usa-se:
-        M0e = max(0,6 M02 + 0,4 M01 ; 0,4 M02)
-        MEd = max(M02 ; M0e + M2 ; M01 + 0,5 M2 ; Mmin)
-    """
-    omega = As_total_mm2 * f_yd / (Ac_mm2 * f_cd)
-    A = 1.0 / (1.0 + 0.2 * phi_ef)
-    B = math.sqrt(1.0 + 2.0 * omega)
-    C = float(C_esbelteza)
-
-    lambda_lim = float("inf") if n <= 0 else 20.0 * A * B * C / math.sqrt(n)
-    esbelto = lambda_esb > lambda_lim
-
-    M01 = float(M01_kNm) if M01_kNm is not None else float(M0_Ed_kNm)
-    M02 = float(M02_kNm) if M02_kNm is not None else float(M0_Ed_kNm)
-    M_min = float(M_min_kNm)
-    M0e = max(0.6 * M02 + 0.4 * M01, 0.4 * M02) if usar_momentos_extremidade else float(M0_Ed_kNm)
-
-    if usar_momentos_extremidade:
-        termos = {
-            "M02": M02,
-            "M_min": M_min,
-        }
-        M_total_inicial = max(termos.values())
-        termo_governante = max(termos, key=termos.get)
-    else:
-        M_total_inicial = float(M0_Ed_kNm)
-        termo_governante = "M0Ed"
-
-    dados = {
-        "omega": omega,
-        "A": A,
-        "B": B,
-        "C": C,
-        "lambda_lim": lambda_lim,
-        "esbelto": esbelto,
-        "phi_ef": phi_ef,
-        "K_phi": 1.0,
-        "beta_phi": 0.0,
-        "K_r": 1.0,
-        "n_u": 1.0 + omega,
-        "inv_r0_mm": 0.0,
-        "inv_r_mm": 0.0,
-        "e2_mm": 0.0,
-        "M2_kNm": 0.0,
-        "M0e_kNm": M0e,
-        "M01_kNm": M01,
-        "M02_kNm": M02,
-        "M_total_kNm": M_total_inicial,
-        "termo_governante": termo_governante,
-        "termos_momento_final": termos if usar_momentos_extremidade else {"M0Ed": float(M0_Ed_kNm)},
-        "admissivel": True,
-    }
-
-    if not esbelto:
-        return dados
-
-    n_u = 1.0 + omega
-    if n >= n_u - 1e-12:
-        dados["admissivel"] = False
-        dados["motivo"] = "n ≥ n_u no cálculo de K_r"
-        return dados
-
-    den = n_u - N_BAL
-    if den <= 0:
-        dados["admissivel"] = False
-        dados["motivo"] = "denominador não positivo no cálculo de K_r"
-        return dados
-
-    K_r = min(1.0, (n_u - n) / den)
-    if K_r <= 0:
-        dados["admissivel"] = False
-        dados["motivo"] = "K_r não positivo"
-        return dados
-
-    beta_phi = 0.35 + f_ck / 200.0 - lambda_esb / 150.0
-    K_phi = max(1.0, 1.0 + beta_phi * phi_ef)
-
-    epsilon_yd = f_yd / E_S_MPA
-    inv_r0 = epsilon_yd / (0.45 * d_mm)
-    inv_r = K_r * K_phi * inv_r0
-
-    l0_mm = l0_m * 1000.0
-    e2_mm = inv_r * l0_mm * l0_mm / C_CURVATURA
-    M2_kNm = N_Ed_N * e2_mm / 1e6
-
-    if usar_momentos_extremidade:
-        termos = {
-            "M02": M02,
-            "M0e + M2": M0e + M2_kNm,
-            "M01 + 0,5 M2": M01 + 0.5 * M2_kNm,
-            "M_min": M_min,
-        }
-        M_total = max(termos.values())
-        termo_governante = max(termos, key=termos.get)
-    else:
-        termos = {"M0Ed + M2": float(M0_Ed_kNm) + M2_kNm}
-        M_total = float(M0_Ed_kNm) + M2_kNm
-        termo_governante = "M0Ed + M2"
-
-    dados.update({
-        "K_r": K_r,
-        "beta_phi": beta_phi,
-        "K_phi": K_phi,
-        "inv_r0_mm": inv_r0,
-        "inv_r_mm": inv_r,
-        "e2_mm": e2_mm,
-        "M2_kNm": M2_kNm,
-        "M_total_kNm": M_total,
-        "termo_governante": termo_governante,
-        "termos_momento_final": termos,
-    })
-    return dados
-
-
-def _epsilon_c_max_pilar(x_mm, h_mm):
-    """Extensão máxima de compressão do betão para o domínio da secção.
-
-    Para fck <= 50 MPa:
-      * se x <= h, adota-se epsilon_cu2 = 3,5 por mil;
-      * se x > h, a secção está integralmente comprimida e a extensão da fibra
-        superior é obtida pela reta que passa pelo ponto de charneira
-        epsilon = 1,75 por mil a meia altura da secção.
-
-    Da compatibilidade linear:
-        epsilon_c,max * (1 - h/(2x)) = 1,75 por mil
-    logo:
-        epsilon_c,max = 1,75 por mil / (1 - h/(2x)).
-
-    A expressão tende para 1,75 por mil em compressão uniforme e vale
-    3,5 por mil quando x = h.
-    """
-    x_mm = float(x_mm)
-    h_mm = float(h_mm)
-    if x_mm <= 0.0 or h_mm <= 0.0:
-        raise ValueError("x e h devem ser positivos.")
-
-    if x_mm <= h_mm + 1e-12:
-        return EPSILON_CU2, "eixo_neutro_na_secao"
-
-    den = 1.0 - h_mm / (2.0 * x_mm)
-    if den <= 0.0:
-        raise ValueError("Geometria inválida no cálculo da extensão máxima do betão.")
-
-    eps_c = EPSILON_C_HINGE / den
-    eps_c = max(EPSILON_C_HINGE, min(EPSILON_CU2, eps_c))
-    return eps_c, "secao_integralmente_comprimida"
-
-
-def _estado_secao(x_mm, b_mm, h_mm, f_cd, f_yd, posicoes):
-    """
-    Calcula N_Rd e M_Rd para uma profundidade x do eixo neutro.
-
-    Convenção de sinais:
-      compressão positiva;
-      tração negativa.
-
-    Para x > h, a distribuição de extensões é ajustada pelo ponto de charneira
-    epsilon = 1,75 por mil a meia altura, em vez de manter artificialmente
-    epsilon_cu2 = 3,5 por mil na fibra superior. O bloco retangular equivalente
-    de compressão mantém-se como aproximação resistente adotada no módulo.
-
-    A força do aço comprimido é tomada como contribuição líquida relativamente
-    ao betão substituído quando o centro do varão se encontra dentro do bloco
-    equivalente de compressão.
-    """
-    if x_mm <= 0:
-        raise ValueError("x deve ser positivo.")
-
-    epsilon_c_top, regime_deformacao = _epsilon_c_max_pilar(x_mm, h_mm)
-    epsilon_c_bottom = epsilon_c_top * (1.0 - h_mm / x_mm)
-
-    bloco_mm = min(LAMBDA_BLOCO * x_mm, h_mm)
-    Cc_N = ETA_BLOCO * f_cd * b_mm * bloco_mm
-    y_c = bloco_mm / 2.0
-
-    N_aco = 0.0
-    M_aco = 0.0
-    estados = []
-
-    for barra in posicoes:
-        y = float(barra["y_mm"])
-        phi = float(barra["phi_mm"])
-        As_i = math.pi * phi * phi / 4.0
-
-        eps_s = epsilon_c_top * (1.0 - y / x_mm)
-        sigma_s = max(-f_yd, min(E_S_MPA * eps_s, f_yd))
-
-        sigma_betao_sub = ETA_BLOCO * f_cd if y <= bloco_mm + 1e-12 else 0.0
-        sigma_liq = sigma_s - sigma_betao_sub
-        F_s = As_i * sigma_liq
-        z_i = h_mm / 2.0 - y
-
-        N_aco += F_s
-        M_aco += F_s * z_i
-        estados.append({
-            "y_mm": y,
-            "phi_mm": phi,
-            "As_mm2": As_i,
-            "epsilon_s": eps_s,
-            "sigma_s_mpa": sigma_s,
-            "sigma_liquida_mpa": sigma_liq,
-            "F_s_N": F_s,
-        })
-
-    N_Rd = Cc_N + N_aco
-    M_Rd = Cc_N * (h_mm / 2.0 - y_c) + M_aco
-
-    return {
-        "x_mm": x_mm,
-        "bloco_mm": bloco_mm,
-        "Cc_N": Cc_N,
-        "N_Rd_N": N_Rd,
-        "M_Rd_Nmm": M_Rd,
-        "estados_barras": estados,
-        "epsilon_c_top": epsilon_c_top,
-        "epsilon_c_bottom": epsilon_c_bottom,
-        "regime_deformacao": regime_deformacao,
-    }
-
-
-def _resolver_equilibrio_axial(b_mm, h_mm, f_cd, f_yd, posicoes, N_Ed_N):
-    """Resolve N_Rd(x) = N_Ed por bisseção."""
-    x_inf = 1e-6
-    e_inf = _estado_secao(x_inf, b_mm, h_mm, f_cd, f_yd, posicoes)
-
-    x_sup = max(h_mm, 1.0)
-    e_sup = _estado_secao(x_sup, b_mm, h_mm, f_cd, f_yd, posicoes)
-
-    for _ in range(EQUILIBRIO_AXIAL_MAX_EXPANSOES):
-        if e_sup["N_Rd_N"] >= N_Ed_N:
-            break
-        x_sup *= 2.0
-        e_sup = _estado_secao(x_sup, b_mm, h_mm, f_cd, f_yd, posicoes)
-    else:
-        return None
-
-    if e_inf["N_Rd_N"] > N_Ed_N:
-        return None
-
-    for _ in range(EQUILIBRIO_AXIAL_MAX_ITERACOES):
-        x = 0.5 * (x_inf + x_sup)
-        e = _estado_secao(x, b_mm, h_mm, f_cd, f_yd, posicoes)
-        erro = e["N_Rd_N"] - N_Ed_N
-        tolerancia_N = max(
-            EQUILIBRIO_AXIAL_TOL_ABS_N,
-            abs(N_Ed_N) * EQUILIBRIO_AXIAL_TOL_REL,
-        )
-        if abs(erro) <= tolerancia_N:
-            return e
-        if erro < 0:
-            x_inf = x
-        else:
-            x_sup = x
-
-    return _estado_secao(0.5 * (x_inf + x_sup), b_mm, h_mm, f_cd, f_yd, posicoes)
-
-
-def _avaliar_candidata(
-    c, b_mm, h_mm, l0_m, f_ck, f_cd, f_yd, Ac_mm2, n,
-    lambda_esb, N_Ed_N, M0_Ed_kNm, phi_ef,
-    C_esbelteza=C_ESBELTEZA,
-    usar_momentos_extremidade=False,
-    M01_kNm=None,
-    M02_kNm=None,
-    M_min_kNm=0.0,
-):
-    As_mm2 = c["area_total_cm2"] * 100.0
-    a_extremo = min(p["y_mm"] for p in c["posicoes"])
-    d_mm = h_mm - a_extremo
-
-    est = _parametros_estabilidade(
-        As_total_mm2=As_mm2,
-        d_mm=d_mm,
-        f_ck=f_ck,
-        f_yd=f_yd,
-        f_cd=f_cd,
-        Ac_mm2=Ac_mm2,
-        n=n,
-        lambda_esb=lambda_esb,
-        l0_m=l0_m,
-        N_Ed_N=N_Ed_N,
-        M0_Ed_kNm=M0_Ed_kNm,
-        phi_ef=phi_ef,
-        C_esbelteza=C_esbelteza,
-        usar_momentos_extremidade=usar_momentos_extremidade,
-        M01_kNm=M01_kNm,
-        M02_kNm=M02_kNm,
-        M_min_kNm=M_min_kNm,
-    )
-    if not est["admissivel"]:
-        return None
-
-    sec = _resolver_equilibrio_axial(
-        b_mm=b_mm, h_mm=h_mm, f_cd=f_cd, f_yd=f_yd,
-        posicoes=c["posicoes"], N_Ed_N=N_Ed_N,
-    )
-    if sec is None:
-        return None
-
-    M_Rd = sec["M_Rd_Nmm"] / 1e6
-    if M_Rd + 1e-9 < est["M_total_kNm"]:
-        return None
-
-    r = dict(c)
-    r.update({
-        "As_total_mm2": As_mm2,
-        "d_mm": d_mm,
-        "estabilidade": est,
-        "estado_secao": sec,
-        "M_Rd_kNm": M_Rd,
-        "M_total_kNm": est["M_total_kNm"],
-    })
-    return r
-
-
-def _criterio(sol):
-    """Critério hierárquico de seleção da solução resistente.
-
-    O último termo apenas torna explícito o desempate determinístico já
-    implícito na ordem de geração: em igualdade integral dos restantes
-    critérios, mantém-se preferência pela disposição perimetral.
-    """
-    return (
-        round(sol["area_total_cm2"], 9),
-        sol["n_barras"],
-        sol["n_diametros"],
-        sol["diametro_max_mm"],
-        sol["combinacao_str"],
-        0 if sol.get("disposicao") == "perimetral" else 1,
-    )
-
-
-def _calcular_imperfeicao_geometrica(l0_m, h_mm, N_Ed_kN, M_Ed_kNm):
-    """Calcula separadamente imperfeição geométrica e excentricidade mínima.
-
-    Procedimento adotado:
-        e_i = l0 / 400
-        M_i = N_Ed * e_i
-        M_1 = M_Ed + M_i
-        e_0 = max(h / 30, 20 mm)
-        M_min = N_Ed * e_0
-        M_0Ed = max(M_1, M_min)
-    """
-    l0_mm = float(l0_m) * 1000.0
-    h_mm = float(h_mm)
-    N_Ed_kN = float(N_Ed_kN)
-    M_Ed_kNm = float(M_Ed_kNm)
-
-    e_i_mm = l0_mm / 400.0
-    M_i_kNm = N_Ed_kN * (e_i_mm / 1000.0)
-    M1_Ed_kNm = M_Ed_kNm + M_i_kNm
-
-    e_h_mm = h_mm / 30.0
-    e0_mm = max(e_h_mm, 20.0)
-    M_min_kNm = N_Ed_kN * (e0_mm / 1000.0)
-
-    M0_Ed_kNm = max(M1_Ed_kNm, M_min_kNm)
-
-    return {
-        "e_i_mm": e_i_mm,
-        "M_i_kNm": M_i_kNm,
-        "M1_Ed_kNm": M1_Ed_kNm,
-        "e_h_mm": e_h_mm,
-        "e0_mm": e0_mm,
-        "M_min_kNm": M_min_kNm,
-        "M0_Ed_kNm": M0_Ed_kNm,
-    }
-
-
-def _preparar_momentos_extremidade(M_01_kNm, M_02_kNm, M_i_kNm, M_min_kNm):
-    """Normaliza os momentos de extremidade para a análise de estabilidade.
-
-    Os momentos introduzidos provêm da análise estrutural e conservam o respetivo
-    sinal. Internamente, o maior momento em módulo é orientado como M02 positivo e
-    o menor momento mantém o sinal relativo a M02. Assim, |M02,an| >= |M01,an|.
-
-    O parâmetro de distribuição de curvatura é calculado com os momentos da análise:
-        r_m = M01,an / M02,an
-        C = 1,7 - r_m
-
-    A imperfeição geométrica é considerada numa única direção e, por isso, o mesmo
-    incremento M_i = N_Ed e_i é somado algebricamente aos dois momentos normalizados:
-        M01 = M01,an + M_i
-        M02 = M02,an + M_i
-
-    Este tratamento reproduz a sequência usada no Exemplo 5.1 de Goodchild et al.
-    para momentos de extremidade opostos.
-    """
-    m1_raw = float(M_01_kNm)
-    m2_raw = float(M_02_kNm)
-    M_i = float(M_i_kNm)
-    M_min = float(M_min_kNm)
-
-    if not all(math.isfinite(v) for v in (m1_raw, m2_raw, M_i, M_min)):
-        raise ValueError("Os momentos de extremidade e os termos de imperfeição devem ser finitos.")
-
-    # Ordenar por módulo para garantir |M02| >= |M01|.
-    pares = sorted((m1_raw, m2_raw), key=lambda v: abs(v))
-    m_menor_raw, m_maior_raw = pares[0], pares[1]
-
-    if abs(m_maior_raw) <= 1e-12:
-        raise ValueError(
-            "No modo de momentos distintos, pelo menos um momento de extremidade "
-            "deve ser diferente de zero."
-        )
-
-    # Orientar o maior momento como positivo, preservando o sinal relativo do menor.
-    orientacao = 1.0 if m_maior_raw >= 0.0 else -1.0
-    M02_analise = abs(m_maior_raw)
-    M01_analise = m_menor_raw * orientacao
-
-    # r_m e C dependem dos momentos provenientes da análise, antes da imperfeição.
-    r_m = M01_analise / M02_analise
-    r_m = max(-1.0, min(1.0, r_m))
-    C = 1.7 - r_m
-
-    # A imperfeição atua numa única direção, sendo somada algebricamente aos dois.
-    M01 = M01_analise + M_i
-    M02 = M02_analise + M_i
-
-    # Momento equivalente de primeira ordem e mínimo regulamentar adotado no módulo.
-    M0e = max(0.6 * M02 + 0.4 * M01, 0.4 * M02)
-    M0Ed = max(M02, M_min)
-
-    return {
-        "M_01_entrada_kNm": m1_raw,
-        "M_02_entrada_kNm": m2_raw,
-        "M_01_ordenado_entrada_kNm": M01_analise,
-        "M_02_ordenado_entrada_kNm": M02_analise,
-        "M01_analise_kNm": M01_analise,
-        "M02_analise_kNm": M02_analise,
-        "M01_kNm": M01,
-        "M02_kNm": M02,
-        "r_m": r_m,
-        "C": C,
-        "M0e_kNm": M0e,
-        "M0_Ed_kNm": M0Ed,
-        "dupla_curvatura": r_m < 0.0,
-    }
 
 def _html_substituicao(*linhas):
-    """Formata a substituição numérica mostrada depois da fórmula."""
-    return "<br>".join(str(l) for l in linhas)
+    """Agrupa linhas de substituição numérica para a memória de cálculo."""
+    return "<br>".join(str(linha) for linha in linhas)
 
 
-def _substituicao_area_armadura(solucao):
-    """Produz a substituição numérica da área da combinação selecionada."""
-    termos = []
-    for phi, qtd in sorted(solucao.get("counts", {}).items()):
-        phi = float(phi)
-        termos.append(f"{int(qtd)} × (π × {phi:g}² / 4)")
-    expressao = " + ".join(termos) if termos else "ΣAφ"
-    area_mm2 = solucao["area_total_cm2"] * 100.0
-    return (
-        f"A_s,prov = {expressao} = {area_mm2:.2f} mm² "
-        f"= {solucao['area_total_cm2']:.2f} cm²"
-    )
+# ==============================================================================
+# MOTOR DE FLEXÃO COMPOSTA COM COMPRESSÃO
+# ==============================================================================
+#
+# Este módulo resolve o dimensionamento de uma secção retangular submetida a
+# esforço normal de compressão e momento fletor, considerando duas armaduras
+# longitudinais concentradas nas cotas a e d. O cálculo é desenvolvido por
+# compatibilidade de deformações e equilíbrio das forças e dos momentos
+# para determinar as áreas longitudinais requeridas.
+#
+# Unidades internas deste motor:
+#   geometria: cm
+#   esforços:  kN e kNm
+#   tensões:   MPa
+#   áreas:     cm²
+#
+# Conversão usada: 1 MPa = 0,1 kN/cm².
+
+PILAR_EPSILON_CU3 = 3.5e-3
+PILAR_EPSILON_C3 = 1.75e-3  # Extensão do modelo bilinear exibido nos gráficos
+PILAR_GAMMA_C = 1.50
+PILAR_GAMMA_S = 1.15
+PILAR_E_S_MPA = 200000.0
+PILAR_LAMBDA_BLOCO = 0.80
+PILAR_ETA_BLOCO = 1.00
+
+PILAR_TOL_X_CM = 1e-8
+PILAR_TOL_AREA_CM2 = 1e-8
+PILAR_TOL_DENOM = 1e-12
+PILAR_TOL_FORCA_KN = 1e-7
+PILAR_TOL_MOMENTO_KNM = 1e-7
+PILAR_MAX_ITER = 160
+PILAR_SCAN_POR_INTERVALO = 180
 
 
-def _detalhe_equilibrio_numerico(sec, b_mm, h_mm, f_cd, f_yd, N_Ed_kN):
-    """Mostra a substituição numérica do equilíbrio N-M da secção adotada."""
-    x = sec["x_mm"]
-    bloco = sec["bloco_mm"]
-    Cc_N = sec["Cc_N"]
-    y_c = bloco / 2.0
-    z_c = h_mm / 2.0 - y_c
-    M_c_Nmm = Cc_N * z_c
+def _fmt_pt2(valor):
+    """Formata grandezas correntes com duas casas decimais.
 
-    eps_c_top = float(sec.get("epsilon_c_top", EPSILON_CU2))
-    regime = sec.get("regime_deformacao", "eixo_neutro_na_secao")
-
-    linhas = [
-        f"a_c = min(0,80 × x ; h) = min(0,80 × {x:.2f} ; {h_mm:.2f}) = {bloco:.2f} mm",
-        f"C_c = η × f_cd × b × a_c = {ETA_BLOCO:.2f} × {f_cd:.2f} × {b_mm:.2f} × {bloco:.2f} = {Cc_N:.2f} N = {Cc_N/1000.0:.2f} kN",
-    ]
-    if regime == "secao_integralmente_comprimida":
-        linhas.append(
-            f"Como x = {x:.2f} mm > h = {h_mm:.2f} mm, "
-            f"ε_c,max = 1,75‰ / [1 - h/(2x)] = {eps_c_top*1000.0:.3f}‰ "
-            f"(ponto de charneira de 1,75‰ a h/2)."
-        )
-    else:
-        linhas.append(
-            f"Como x = {x:.2f} mm ≤ h = {h_mm:.2f} mm, "
-            f"ε_c,max = ε_cu2 = {eps_c_top*1000.0:.3f}‰."
-        )
-
-    # Agrupar varões mecanicamente equivalentes (mesmo y, phi e tensão líquida).
-    grupos = {}
-    for e in sec["estados_barras"]:
-        chave = (
-            round(float(e["y_mm"]), 6),
-            round(float(e["phi_mm"]), 6),
-            round(float(e["epsilon_s"]), 12),
-            round(float(e["sigma_s_mpa"]), 8),
-            round(float(e["sigma_liquida_mpa"]), 8),
-            round(float(e["F_s_N"]), 6),
-        )
-        grupos[chave] = grupos.get(chave, 0) + 1
-
-    soma_F = 0.0
-    soma_M = 0.0
-    for idx, (chave, qtd) in enumerate(sorted(grupos.items(), key=lambda kv: kv[0][0]), start=1):
-        y, phi, eps_s, sigma_s, sigma_liq, F_unit = chave
-        A_i = math.pi * phi * phi / 4.0
-        F_grupo = qtd * F_unit
-        z_i = h_mm / 2.0 - y
-        M_grupo = F_grupo * z_i
-        soma_F += F_grupo
-        soma_M += M_grupo
-        linhas.append(
-            f"Grupo de aço {idx}: {qtd} Ø {phi:g}, y = {y:.2f} mm; "
-            f"ε_s = {eps_c_top*1000.0:.3f}‰ × (1 - {y:.2f}/{x:.2f}) = {eps_s*1000.0:.3f}‰; "
-            f"σ_s = {sigma_s:.2f} MPa; σ_s,liq = {sigma_liq:.2f} MPa; "
-            f"F_s = {qtd} × {A_i:.2f} × {sigma_liq:.2f} = {F_grupo:.2f} N = {F_grupo/1000.0:.2f} kN"
-        )
-
-    N_Rd = Cc_N + soma_F
-    linhas.extend([
-        f"ΣF_s = {soma_F:.2f} N = {soma_F/1000.0:.2f} kN",
-        f"N_Rd = C_c + ΣF_s = {Cc_N:.2f} + ({soma_F:.2f}) = {N_Rd:.2f} N = {N_Rd/1000.0:.2f} kN ≈ N_Ed = {N_Ed_kN:.2f} kN",
-        f"z_c = h/2 - a_c/2 = {h_mm:.2f}/2 - {bloco:.2f}/2 = {z_c:.2f} mm",
-        f"M_c = C_c × z_c = {Cc_N:.2f} × {z_c:.2f} = {M_c_Nmm:.2f} Nmm",
-        f"Σ(F_s z_i) = {soma_M:.2f} Nmm",
-        f"M_Rd = M_c + Σ(F_s z_i) = {M_c_Nmm:.2f} + ({soma_M:.2f}) = {(M_c_Nmm+soma_M):.2f} Nmm = {(M_c_Nmm+soma_M)/1e6:.2f} kNm",
-    ])
-    return linhas
-
-
-def desenhar_pilar_svg(dados_desenho):
-    """Representação SVG da secção com os varões realmente selecionados."""
-    b = float(dados_desenho.get("b", 300.0))
-    h = float(dados_desenho.get("h", 400.0))
-    c_nom = float(dados_desenho.get("c_nom", 30.0))
-    phi_estribo = float(dados_desenho.get("phi_estribo", PHI_ESTRIBO_MM))
-    posicoes = dados_desenho.get("posicoes", [])
-
-    P = 60.0
-    svg = (
-        f'<svg width="100%" viewBox="0 0 {b+2*P} {h+2*P}" '
-        'xmlns="http://www.w3.org/2000/svg">'
-    )
-    svg += (
-        '<style>.dim-text{font-family:Arial,sans-serif;font-size:14px;fill:#333;'
-        'text-anchor:middle}.bar-text{font-family:Arial,sans-serif;font-size:10px;'
-        'fill:#444;text-anchor:middle}</style>'
-    )
-    svg += f'<rect x="{P}" y="{P}" width="{b}" height="{h}" fill="#e0e0e0" stroke="#555" stroke-width="2"/>'
-
-    ex, ey = P + c_nom, P + c_nom
-    ew, eh = b - 2*c_nom, h - 2*c_nom
-    svg += (
-        f'<rect x="{ex}" y="{ey}" width="{ew}" height="{eh}" fill="none" '
-        f'stroke="#777" stroke-width="{max(phi_estribo/2,2)}" '
-        f'rx="{2*phi_estribo}" ry="{2*phi_estribo}"/>'
-    )
-
-    for p in posicoes:
-        x = P + float(p["x_mm"])
-        y = P + float(p["y_mm"])
-        phi = float(p["phi_mm"])
-        svg += (
-            f'<circle cx="{x}" cy="{y}" r="{phi/2}" '
-            f'fill="#e53935" stroke="#b71c1c" stroke-width="1.4" '
-            f'data-phi="{phi:g}"/>'
-        )
-
-    svg += (
-        f'<path d="M {P/4} {P} L {3*P/4} {P} M {P/2} {P} L {P/2} {P+h} '
-        f'M {P/4} {P+h} L {3*P/4} {P+h}" stroke="#333" stroke-width="1" fill="none"/>'
-    )
-    svg += f'<text x="{P/2-10}" y="{P+h/2}" class="dim-text" transform="rotate(-90,{P/2-10},{P+h/2})">{h:g}</text>'
-    svg += (
-        f'<path d="M {P} {P/4} L {P} {3*P/4} M {P} {P/2} L {P+b} {P/2} '
-        f'M {P+b} {P/4} L {P+b} {3*P/4}" stroke="#333" stroke-width="1" fill="none"/>'
-    )
-    svg += f'<text x="{P+b/2}" y="{P/2-10}" class="dim-text">{b:g}</text>'
-    svg += '</svg>'
-    return svg
-
-
-
-def _classificar_modo_rotura_pilar(sec, h_mm, f_yd):
-    """Classifica convencionalmente o estado resistente final da secção.
-
-    A análise resistente usa epsilon_cu2 = 3,5 por mil quando x <= h e,
-    para x > h, ajusta epsilon_c,max pelo ponto de charneira de 1,75 por mil
-    a meia altura. A classificação abaixo descreve o estado de deformação da
-    armadura longitudinal nesse ponto de equilíbrio. Não representa uma
-    verificação de rotura física do aço, pois epsilon_ud não integra o modelo.
+    O arredondamento é exclusivamente tipográfico. Os cálculos estruturais
+    mantêm sempre a precisão integral dos valores em ponto flutuante.
     """
-    eps_yd = f_yd / E_S_MPA
-    estados = sec.get("estados_barras", [])
-    tol = 1e-12
+    numero = float(valor)
+    if abs(numero) < 0.005:
+        numero = 0.0
+    return f"{numero:.2f}".replace(".", ",")
 
-    eps_tensao = [
-        -float(e["epsilon_s"])
-        for e in estados
-        if float(e["epsilon_s"]) < -tol
-    ]
-    eps_comp = [
-        float(e["epsilon_s"])
-        for e in estados
-        if float(e["epsilon_s"]) > tol
-    ]
 
-    eps_t_max = max(eps_tensao, default=0.0)
-    eps_c_aco_max = max(eps_comp, default=0.0)
-    x_mm = float(sec.get("x_mm", 0.0))
+def _fmt_eps4(valor):
+    """Formata extensões com quatro casas decimais para preservar legibilidade.
 
-    if eps_tensao:
-        if eps_t_max >= eps_yd - tol:
-            return {
-                "grupo": "betao_com_aco_tracionado_em_cedencia",
-                "designacao": "Betão no limite último com armadura tracionada em cedência",
-                "descricao": (
-                    f"A fibra comprimida do betão é considerada em εc,max = {float(sec.get('epsilon_c_top', EPSILON_CU2))*1000.0:.3f} ‰ e "
-                    "pelo menos um grupo de varões tracionados apresenta |εs| ≥ εyd. "
-                    "Trata-se de uma classificação convencional do estado resistente; "
-                    "εud do aço não é utilizado nesta implementação."
-                ),
-                "epsilon_s_tracao_max": eps_t_max,
-                "epsilon_s_compressao_max": eps_c_aco_max,
-            }
+    As extensões ε_yd, ε_cu3, ε_sc e ε_st conservam quatro casas decimais na
+    apresentação, por serem grandezas de pequena ordem de magnitude.
+    """
+    numero = float(valor)
+    if abs(numero) < 0.00005:
+        numero = 0.0
+    return f"{numero:.4f}".replace(".", ",")
+
+
+def _rotulo_origem_solucao(origem):
+    """Converte o identificador numérico interno numa descrição legível."""
+    rotulos = {
+        "cedencia_armadura_oposta": "Transição de cedência da armadura da face oposta",
+        "cedencia_armadura_superior": "Transição de cedência da armadura da face comprimida",
+        "fronteira_Asc_zero": "Fronteira com área resistente nula na face comprimida",
+        "fronteira_Ast_zero": "Fronteira com área resistente nula na face oposta",
+        "minimo_interior": "Mínimo interior da área longitudinal total",
+        "varredura": "Candidato localizado na pesquisa numérica",
+        "ponto_especial": "Ponto de mudança de ramo constitutivo",
+        "bissecao_equilibrio_axial": "Raiz refinada do equilíbrio axial",
+    }
+    return rotulos.get(origem, "Solução obtida pela pesquisa numérica")
+
+
+def _validar_entradas_flexao_composta(
+    b_cm,
+    h_cm,
+    d_cm,
+    a_cm,
+    N_Ed_kN,
+    M_Ed_kNm,
+    f_ck_MPa,
+    f_yk_MPa,
+    alpha_cc,
+):
+    """Valida o domínio geométrico, resistente e numérico do modelo de cálculo."""
+    valores = (
+        b_cm, h_cm, d_cm, a_cm, N_Ed_kN, M_Ed_kNm,
+        f_ck_MPa, f_yk_MPa, alpha_cc,
+    )
+    if not all(math.isfinite(float(v)) for v in valores):
+        raise ValueError("Todos os dados de entrada do pilar devem ser valores finitos.")
+
+    if b_cm <= 0 or h_cm <= 0:
+        raise ValueError("As dimensões b e h da secção devem ser superiores a zero.")
+    if not (0 < a_cm < d_cm < h_cm):
+        raise ValueError("A geometria deve satisfazer 0 < a < d < h.")
+    if N_Ed_kN <= 0:
+        raise ValueError(
+            "O esforço normal N_Ed deve ser superior a zero no módulo de flexão composta com compressão."
+        )
+    if M_Ed_kNm < 0:
+        raise ValueError("M_Ed deve ser introduzido como magnitude não negativa.")
+    if not (0 < f_ck_MPa <= 50):
+        raise ValueError("O modelo implementado está limitado a classes de betão com fck ≤ 50 MPa.")
+    if f_yk_MPa <= 0:
+        raise ValueError("A resistência característica do aço fyk deve ser superior a zero.")
+    if not (0.80 <= alpha_cc <= 1.00):
+        raise ValueError("O coeficiente αcc deve estar compreendido entre 0,80 e 1,00.")
+
+
+def _calcular_materiais_flexao_composta(f_ck_MPa, f_yk_MPa, alpha_cc):
+    # Resistência de cálculo do betão: reduz a resistência característica pelo
+    # coeficiente parcial de segurança e pelo coeficiente de efeitos de longa duração.
+    f_cd = alpha_cc * f_ck_MPa / PILAR_GAMMA_C
+
+    # Resistência de cálculo do aço: converte a resistência característica no
+    # valor de cálculo utilizado nas verificações em estado limite último.
+    f_yd = f_yk_MPa / PILAR_GAMMA_S
+
+    # Extensão de cedência do aço: estabelece a transição entre o ramo elástico
+    # e o patamar plástico da lei constitutiva idealizada.
+    epsilon_yd = f_yd / PILAR_E_S_MPA
+    return {
+        "f_cd_MPa": f_cd,
+        "f_yd_MPa": f_yd,
+        "epsilon_yd": epsilon_yd,
+        "epsilon_cu3": PILAR_EPSILON_CU3,
+        "E_s_MPa": PILAR_E_S_MPA,
+    }
+
+
+def _tensao_aco_flexao_composta(epsilon_s, f_yd_MPa):
+    """Avalia a tensão do aço segundo uma lei elastoplástica idealizada."""
+    # Relação elástica tensão-extensão do aço: determina a tensão enquanto a
+    # extensão permanecer abaixo do valor correspondente ao início da cedência.
+    sigma_elastica = PILAR_E_S_MPA * abs(epsilon_s)
+
+    # Limitação pela tensão de cálculo: representa o patamar plástico e impede
+    # que a tensão de projeto ultrapasse a resistência de cálculo do aço.
+    sigma_abs = min(sigma_elastica, f_yd_MPa)
+    return {
+        "sigma_abs_MPa": sigma_abs,
+        "em_cedencia": sigma_elastica >= f_yd_MPa - 1e-10,
+    }
+
+
+def _avaliar_candidato_x_flexao_composta(
+    X_cm,
+    *,
+    b_cm,
+    h_cm,
+    d_cm,
+    a_cm,
+    N_Ed_kN,
+    M_Ed_kNm,
+    f_ck_MPa,
+    f_yk_MPa,
+    alpha_cc=1.0,
+    validar_entradas=True,
+):
+    """Avalia um valor concreto da profundidade do eixo neutro.
+
+    A função devolve também candidatos com Asc ou Ast negativos, marcando-os
+    como não admissíveis. Esta opção permite localizar numericamente a fronteira
+    Asc = 0 e distinguir uma solução sem necessidade resistente de armadura na
+    face comprimida de uma solução matematicamente inválida.
+    """
+    if validar_entradas:
+        _validar_entradas_flexao_composta(
+            b_cm, h_cm, d_cm, a_cm, N_Ed_kN, M_Ed_kNm,
+            f_ck_MPa, f_yk_MPa, alpha_cc,
+        )
+
+    X_cm = float(X_cm)
+    if not math.isfinite(X_cm):
+        return {"valido_matematico": False, "admissivel": False, "X_cm": X_cm, "motivo": "X_nao_finito"}
+    if X_cm <= a_cm + PILAR_TOL_X_CM or X_cm >= h_cm - PILAR_TOL_X_CM:
+        return {"valido_matematico": False, "admissivel": False, "X_cm": X_cm, "motivo": "X_fora_do_dominio"}
+    if abs(X_cm - d_cm) <= PILAR_TOL_X_CM:
+        return {"valido_matematico": False, "admissivel": False, "X_cm": X_cm, "motivo": "X_igual_d"}
+
+    materiais = _calcular_materiais_flexao_composta(f_ck_MPa, f_yk_MPa, alpha_cc)
+    f_cd = materiais["f_cd_MPa"]
+    f_yd = materiais["f_yd_MPa"]
+
+    # Excentricidade da resultante axial: transforma a relação entre momento
+    # fletor e esforço normal numa distância geométrica medida em centímetros,
+    # utilizada posteriormente no equilíbrio de momentos da secção.
+    e_cm = 100.0 * M_Ed_kNm / N_Ed_kN
+
+    # Compatibilidade de deformações: a hipótese de secções planas permite obter
+    # as extensões das duas armaduras a partir da posição do eixo neutro.
+    epsilon_sc = PILAR_EPSILON_CU3 * (1.0 - a_cm / X_cm)
+    epsilon_st = PILAR_EPSILON_CU3 * (d_cm / X_cm - 1.0)
+
+    aco_sc = _tensao_aco_flexao_composta(epsilon_sc, f_yd)
+    aco_st = _tensao_aco_flexao_composta(epsilon_st, f_yd)
+    sigma_sc = aco_sc["sigma_abs_MPa"]
+    sigma_st = aco_st["sigma_abs_MPa"]
+
+    # Correção da tensão da armadura comprimida: desconta a parcela de betão
+    # substituída pela área de aço para evitar a sua contabilização em duplicado.
+    sigma_sc_corr = sigma_sc - f_cd
+
+    # Bloco retangular equivalente de compressão: determina a altura efetiva,
+    # a posição da resultante e a força resistente desenvolvida pelo betão.
+    altura_bloco_cm = PILAR_LAMBDA_BLOCO * X_cm
+    y_Fc_cm = 0.5 * altura_bloco_cm
+    F_c_kN = 0.1 * PILAR_ETA_BLOCO * f_cd * b_cm * altura_bloco_cm
+
+    # Equilíbrio de momentos em torno da armadura da face oposta: isola a área
+    # necessária na face comprimida para equilibrar o momento das resultantes.
+    numerador_Asc_kNcm = (
+        N_Ed_kN * (e_cm + d_cm - h_cm / 2.0)
+        - F_c_kN * (d_cm - y_Fc_cm)
+    )
+    denominador_Asc_kNcm_por_cm2 = 0.1 * sigma_sc_corr * (d_cm - a_cm)
+    if abs(denominador_Asc_kNcm_por_cm2) <= PILAR_TOL_DENOM:
         return {
-            "grupo": "betao_com_aco_tracionado_elastico",
-            "designacao": "Betão no limite último com armadura tracionada em regime elástico",
-            "descricao": (
-                f"A fibra comprimida do betão é considerada em εc,max = {float(sec.get('epsilon_c_top', EPSILON_CU2))*1000.0:.3f} ‰ e "
-                "a armadura longitudinal tracionada permanece com |εs| < εyd. "
-                "O estado corresponde a uma resposta convencional menos dúctil."
-            ),
-            "epsilon_s_tracao_max": eps_t_max,
-            "epsilon_s_compressao_max": eps_c_aco_max,
+            "valido_matematico": False,
+            "admissivel": False,
+            "X_cm": X_cm,
+            "motivo": "denominador_Asc_nulo",
+            "sigma_sc_corr_MPa": sigma_sc_corr,
         }
 
-    if x_mm >= h_mm - 1e-9:
-        designacao = "Betão no limite último com secção integralmente comprimida"
-        descricao = (
-            "O eixo neutro encontra-se fora ou no limite inferior da secção e todos "
-            "os grupos de armadura longitudinal estão comprimidos. Para x > h, "
-            "εc,max é ajustada pelo ponto de charneira de 1,75 ‰ a meia altura."
-        )
-        grupo = "secao_integralmente_comprimida"
-    else:
-        designacao = "Betão no limite último sem armadura longitudinal tracionada"
-        descricao = (
-            "No estado resistente calculado não existem varões longitudinais em tração, "
-            "embora o eixo neutro ainda intersete a secção."
-        )
-        grupo = "sem_armadura_tracionada"
+    Asc_raw_cm2 = numerador_Asc_kNcm / denominador_Asc_kNcm_por_cm2
+    F_sc_kN = 0.1 * sigma_sc_corr * Asc_raw_cm2
+
+    # Convenção de sinais da armadura da face oposta: a contribuição é de
+    # tração para X < d e de compressão para X > d.
+    sinal_armadura_oposta = 1.0 if X_cm < d_cm else -1.0
+    denominador_Ast_kN_por_cm2 = 0.1 * sinal_armadura_oposta * sigma_st
+    if abs(denominador_Ast_kN_por_cm2) <= PILAR_TOL_DENOM:
+        return {
+            "valido_matematico": False,
+            "admissivel": False,
+            "X_cm": X_cm,
+            "motivo": "denominador_Ast_nulo",
+            "Asc_raw_cm2": Asc_raw_cm2,
+        }
+
+    # Equilíbrio axial resolvido em relação à área da face oposta: determina a
+    # quantidade de aço necessária para completar o equilíbrio das forças normais.
+    numerador_Ast_kN = F_c_kN + F_sc_kN - N_Ed_kN
+    Ast_raw_cm2 = numerador_Ast_kN / denominador_Ast_kN_por_cm2
+
+    if not all(math.isfinite(v) for v in (Asc_raw_cm2, Ast_raw_cm2)):
+        return {
+            "valido_matematico": False,
+            "admissivel": False,
+            "X_cm": X_cm,
+            "motivo": "area_nao_finita",
+        }
+
+    # Normalização apenas de ruído numérico. Valores negativos reais permanecem
+    # negativos e tornam o candidato não admissível.
+    Asc_cm2 = 0.0 if abs(Asc_raw_cm2) <= PILAR_TOL_AREA_CM2 else Asc_raw_cm2
+    Ast_cm2 = 0.0 if abs(Ast_raw_cm2) <= PILAR_TOL_AREA_CM2 else Ast_raw_cm2
+    admissivel = Asc_cm2 >= 0.0 and Ast_cm2 >= 0.0
+
+    # Área longitudinal total: soma as áreas requeridas nas duas faces e serve
+    # como função objetivo para selecionar a solução teoricamente mais económica.
+    As_total_cm2 = Asc_cm2 + Ast_cm2 if admissivel else None
+
+    F_st_kN = 0.1 * sigma_st * Ast_raw_cm2
+
+    # Equilíbrio das forças axiais: combina as resultantes do betão e das duas
+    # armaduras de acordo com a natureza resistente da armadura da face oposta.
+    N_calc_kN = F_c_kN + F_sc_kN - sinal_armadura_oposta * F_st_kN
+    residual_N_kN = N_calc_kN - N_Ed_kN
+
+    # Controlo do equilíbrio de momentos: compara o momento externo equivalente
+    # com o momento das resultantes internas em torno da face oposta.
+    momento_esq_kNcm = N_Ed_kN * (e_cm + d_cm - h_cm / 2.0)
+    momento_dir_kNcm = F_c_kN * (d_cm - y_Fc_cm) + F_sc_kN * (d_cm - a_cm)
+    residual_M_kNm = (momento_dir_kNcm - momento_esq_kNcm) / 100.0
+
+    estado_oposta = "tracao" if X_cm < d_cm else "compressao"
 
     return {
-        "grupo": grupo,
-        "designacao": designacao,
-        "descricao": descricao,
-        "epsilon_s_tracao_max": 0.0,
-        "epsilon_s_compressao_max": eps_c_aco_max,
+        "valido_matematico": True,
+        "admissivel": admissivel,
+        "X_cm": X_cm,
+        "e_cm": e_cm,
+        "epsilon_sc": epsilon_sc,
+        "epsilon_st": epsilon_st,
+        "sigma_sc_MPa": sigma_sc,
+        "sigma_st_MPa": sigma_st,
+        "sigma_sc_corr_MPa": sigma_sc_corr,
+        "compressao_em_cedencia": aco_sc["em_cedencia"],
+        "armadura_oposta_em_cedencia": aco_st["em_cedencia"],
+        "armadura_oposta_estado": estado_oposta,
+        "altura_bloco_cm": altura_bloco_cm,
+        "y_Fc_cm": y_Fc_cm,
+        "F_c_kN": F_c_kN,
+        "F_sc_kN": F_sc_kN,
+        "F_st_kN": F_st_kN,
+        "Asc_raw_cm2": Asc_raw_cm2,
+        "Ast_raw_cm2": Ast_raw_cm2,
+        "Asc_cm2": Asc_cm2,
+        "Ast_cm2": Ast_cm2,
+        "As_total_cm2": As_total_cm2,
+        "residual_N_kN": residual_N_kN,
+        "residual_M_kNm": residual_M_kNm,
+        "sinal_armadura_oposta": sinal_armadura_oposta,
     }
+
+
+def _bissecao_raiz_flexao_composta(func, x1, x2, tol_x=PILAR_TOL_X_CM, max_iter=PILAR_MAX_ITER):
+    f1 = func(x1)
+    f2 = func(x2)
+    if not (math.isfinite(f1) and math.isfinite(f2)):
+        return None
+    if abs(f1) <= PILAR_TOL_AREA_CM2:
+        return x1
+    if abs(f2) <= PILAR_TOL_AREA_CM2:
+        return x2
+    if f1 * f2 > 0:
+        return None
+
+    lo, hi = x1, x2
+    flo, fhi = f1, f2
+    for _ in range(max_iter):
+        mid = 0.5 * (lo + hi)
+        fm = func(mid)
+        if not math.isfinite(fm):
+            return None
+        if abs(fm) <= PILAR_TOL_AREA_CM2 or (hi - lo) <= tol_x:
+            return mid
+        if flo * fm <= 0:
+            hi, fhi = mid, fm
+        else:
+            lo, flo = mid, fm
+    return 0.5 * (lo + hi)
+
+
+def _secao_aurea_flexao_composta(func, a, b, tol_x=1e-7, max_iter=PILAR_MAX_ITER):
+    """Minimização 1D determinística num intervalo já identificado."""
+    if b <= a:
+        return None
+    phi = (1.0 + math.sqrt(5.0)) / 2.0
+    c = b - (b - a) / phi
+    d = a + (b - a) / phi
+    fc = func(c)
+    fd = func(d)
+
+    for _ in range(max_iter):
+        if (b - a) <= tol_x:
+            break
+        if fc <= fd:
+            b, d, fd = d, c, fc
+            c = b - (b - a) / phi
+            fc = func(c)
+        else:
+            a, c, fc = c, d, fd
+            d = a + (b - a) / phi
+            fd = func(d)
+    return 0.5 * (a + b)
+
+
+def _pontos_especiais_flexao_composta(a_cm, d_cm, h_cm, materiais):
+    """Pontos onde a expressão muda de ramo ou se torna singular."""
+    eps_yd = materiais["epsilon_yd"]
+    f_cd = materiais["f_cd_MPa"]
+    pontos = []
+
+    # Posição do eixo neutro associada ao início da cedência da armadura da
+    # face oposta. Este ponto delimita uma mudança da lei constitutiva do aço.
+    x_st_y = d_cm / (1.0 + eps_yd / PILAR_EPSILON_CU3)
+    if a_cm < x_st_y < h_cm:
+        pontos.append((x_st_y, "cedencia_armadura_oposta"))
+
+    # Posição do eixo neutro associada ao início da cedência da armadura da
+    # face comprimida, usada para separar os ramos elástico e plástico.
+    if eps_yd < PILAR_EPSILON_CU3:
+        x_sc_y = a_cm / (1.0 - eps_yd / PILAR_EPSILON_CU3)
+        if a_cm < x_sc_y < h_cm:
+            pontos.append((x_sc_y, "cedencia_armadura_superior"))
+
+    # Posição em que a tensão corrigida da armadura comprimida se anula. Esta
+    # condição torna indeterminado o cálculo da área e deve limitar a pesquisa.
+    razao = f_cd / (PILAR_E_S_MPA * PILAR_EPSILON_CU3)
+    if 0.0 < razao < 1.0:
+        x_sig_corr_zero = a_cm / (1.0 - razao)
+        if a_cm < x_sig_corr_zero < h_cm:
+            pontos.append((x_sig_corr_zero, "sigma_sc_corr_zero"))
+
+    # Quando X coincide com d, a deformação e a tensão da armadura da face
+    # oposta anulam-se, tornando singular a determinação da respetiva área.
+    if a_cm < d_cm < h_cm:
+        pontos.append((d_cm, "X_igual_d"))
+
+    pontos.sort(key=lambda item: item[0])
+    return pontos
+
+
+def _pesquisar_solucao_x_flexao_composta(
+    *,
+    b_cm,
+    h_cm,
+    d_cm,
+    a_cm,
+    N_Ed_kN,
+    M_Ed_kNm,
+    f_ck_MPa,
+    f_yk_MPa,
+    alpha_cc,
+):
+    materiais = _calcular_materiais_flexao_composta(f_ck_MPa, f_yk_MPa, alpha_cc)
+    especiais = _pontos_especiais_flexao_composta(a_cm, d_cm, h_cm, materiais)
+
+    def avaliar(x):
+        return _avaliar_candidato_x_flexao_composta(
+            x,
+            b_cm=b_cm,
+            h_cm=h_cm,
+            d_cm=d_cm,
+            a_cm=a_cm,
+            N_Ed_kN=N_Ed_kN,
+            M_Ed_kNm=M_Ed_kNm,
+            f_ck_MPa=f_ck_MPa,
+            f_yk_MPa=f_yk_MPa,
+            alpha_cc=alpha_cc,
+            validar_entradas=False,
+        )
+
+    # Pontos que delimitam intervalos regulares. Os pontos especiais que não
+    # são singulares são também avaliados explicitamente como candidatos.
+    limites = [a_cm] + [x for x, _ in especiais] + [h_cm]
+    limites = sorted(set(limites))
+
+    candidatos = []
+    raizes_asc = []
+    raizes_ast = []
+
+    def adicionar_candidato(x, origem):
+        r = avaliar(x)
+        if r.get("valido_matematico") and r.get("admissivel"):
+            item = dict(r)
+            item["origem_numerica"] = origem
+            candidatos.append(item)
+
+    # As transições de cedência são avaliadas explicitamente porque podem
+    # coincidir com mínimos da área longitudinal total.
+    for x, nome in especiais:
+        if nome not in {"X_igual_d", "sigma_sc_corr_zero"}:
+            adicionar_candidato(x, nome)
+
+    # Exploração por intervalos. A grelha serve apenas para localizar regiões,
+    # raízes e mínimos; o resultado final é refinado por bisseção/secção áurea.
+    for lo, hi in zip(limites[:-1], limites[1:]):
+        span = hi - lo
+        if span <= 10.0 * PILAR_TOL_X_CM:
+            continue
+        margem = max(1e-7, span * 1e-9)
+        x_lo = lo + margem
+        x_hi = hi - margem
+        if x_hi <= x_lo:
+            continue
+
+        n = PILAR_SCAN_POR_INTERVALO
+        xs = [x_lo + (x_hi - x_lo) * i / n for i in range(n + 1)]
+        rs = [avaliar(x) for x in xs]
+
+        for x, r in zip(xs, rs):
+            if r.get("valido_matematico") and r.get("admissivel"):
+                item = dict(r)
+                item["origem_numerica"] = "varredura"
+                candidatos.append(item)
+
+        # Localização das fronteiras de área nula. A fronteira Asc = 0 pode
+        # representar uma solução sem necessidade resistente na face comprimida;
+        # valores Ast < 0 continuam a ser rejeitados como não admissíveis.
+        for i in range(len(xs) - 1):
+            r1, r2 = rs[i], rs[i + 1]
+            if not (r1.get("valido_matematico") and r2.get("valido_matematico")):
+                continue
+
+            for chave, colecao, nome in (
+                ("Asc_raw_cm2", raizes_asc, "fronteira_Asc_zero"),
+                ("Ast_raw_cm2", raizes_ast, "fronteira_Ast_zero"),
+            ):
+                y1 = r1.get(chave)
+                y2 = r2.get(chave)
+                if y1 is None or y2 is None or not (math.isfinite(y1) and math.isfinite(y2)):
+                    continue
+                if y1 == 0.0 or y2 == 0.0 or y1 * y2 < 0.0:
+                    def froot(x, chave=chave):
+                        rr = avaliar(x)
+                        if not rr.get("valido_matematico"):
+                            return math.nan
+                        return rr[chave]
+
+                    raiz = _bissecao_raiz_flexao_composta(froot, xs[i], xs[i + 1])
+                    if raiz is not None and all(abs(raiz - q) > 1e-6 for q in colecao):
+                        colecao.append(raiz)
+                        adicionar_candidato(raiz, nome)
+
+        # Refinar mínimos interiores observados na grelha.
+        for i in range(1, len(xs) - 1):
+            r0, r1, r2 = rs[i - 1], rs[i], rs[i + 1]
+            if not (r0.get("admissivel") and r1.get("admissivel") and r2.get("admissivel")):
+                continue
+            a0 = r0["As_total_cm2"]
+            a1 = r1["As_total_cm2"]
+            a2 = r2["As_total_cm2"]
+            if a1 <= a0 and a1 <= a2:
+                def objetivo(x):
+                    rr = avaliar(x)
+                    if not rr.get("admissivel"):
+                        return float("inf")
+                    return rr["As_total_cm2"]
+
+                xmin = _secao_aurea_flexao_composta(objetivo, xs[i - 1], xs[i + 1])
+                if xmin is not None:
+                    adicionar_candidato(xmin, "minimo_interior")
+
+    if not candidatos:
+        raise ValueError(
+            "Não foi encontrada uma solução admissível no domínio a < X < h."
+        )
+
+    # Repetibilidade: As é o critério principal, X o desempate numérico.
+    candidatos.sort(key=lambda r: (r["As_total_cm2"], r["X_cm"]))
+    melhor = candidatos[0]
+
+    return {
+        "melhor": melhor,
+        "pontos_especiais": [
+            {"X_cm": x, "tipo": nome} for x, nome in especiais
+        ],
+        "raizes_Asc_zero_cm": sorted(raizes_asc),
+        "raizes_Ast_zero_cm": sorted(raizes_ast),
+        "n_candidatos_admissiveis": len(candidatos),
+    }
+
+
+def dimensionar_pilar_flexao_composta(
+    b_cm,
+    h_cm,
+    d_cm,
+    a_cm,
+    N_Ed_kN,
+    M_Ed_kNm,
+    f_ck_MPa,
+    f_yk_MPa,
+    alpha_cc=1.0,
+):
+    """Dimensiona o pilar em flexão composta com compressão.
+
+    O motor determina as áreas teóricas das duas faces por compatibilidade de
+    deformações e equilíbrio da secção. A apresentação de uma disposição de armaduras, a verificação
+    com áreas discretas e a apresentação gráfica são tratadas posteriormente.
+    """
+    # Conversão explícita para float antes de validar, preservando a mensagem
+    # de domínio em vez de erros de tipos dispersos nas equações.
+    b_cm = float(b_cm)
+    h_cm = float(h_cm)
+    d_cm = float(d_cm)
+    a_cm = float(a_cm)
+    N_Ed_kN = float(N_Ed_kN)
+    M_Ed_kNm = float(M_Ed_kNm)
+    f_ck_MPa = float(f_ck_MPa)
+    f_yk_MPa = float(f_yk_MPa)
+    alpha_cc = float(alpha_cc)
+
+    _validar_entradas_flexao_composta(
+        b_cm, h_cm, d_cm, a_cm, N_Ed_kN, M_Ed_kNm,
+        f_ck_MPa, f_yk_MPa, alpha_cc,
+    )
+    materiais = _calcular_materiais_flexao_composta(f_ck_MPa, f_yk_MPa, alpha_cc)
+    # Excentricidade da resultante axial, utilizada como dado geométrico no
+    # equilíbrio de momentos da secção.
+    e_cm = 100.0 * M_Ed_kNm / N_Ed_kN
+
+    pesquisa = _pesquisar_solucao_x_flexao_composta(
+        b_cm=b_cm,
+        h_cm=h_cm,
+        d_cm=d_cm,
+        a_cm=a_cm,
+        N_Ed_kN=N_Ed_kN,
+        M_Ed_kNm=M_Ed_kNm,
+        f_ck_MPa=f_ck_MPa,
+        f_yk_MPa=f_yk_MPa,
+        alpha_cc=alpha_cc,
+    )
+    melhor = pesquisa["melhor"]
+
+    return {
+        "status": "Sucesso",
+        "mensagem": "Dimensionamento do pilar concluído. Áreas de armadura requeridas determinadas.",
+        "tipo_calculo": "flexao_composta_com_compressao",
+        "entrada": {
+            "b_cm": b_cm,
+            "h_cm": h_cm,
+            "d_cm": d_cm,
+            "a_cm": a_cm,
+            "N_Ed_kN": N_Ed_kN,
+            "M_Ed_kNm": M_Ed_kNm,
+            "f_ck_MPa": f_ck_MPa,
+            "f_yk_MPa": f_yk_MPa,
+            "alpha_cc": alpha_cc,
+        },
+        "materiais": materiais,
+        "solicitacoes": {
+            "N_Ed_kN": N_Ed_kN,
+            "M_Ed_kNm": M_Ed_kNm,
+            "e_cm": e_cm,
+        },
+        "solucao_teorica": {
+            "X_cm": melhor["X_cm"],
+            "epsilon_sc": melhor["epsilon_sc"],
+            "epsilon_st": melhor["epsilon_st"],
+            "sigma_sc_MPa": melhor["sigma_sc_MPa"],
+            "sigma_st_MPa": melhor["sigma_st_MPa"],
+            "sigma_sc_corr_MPa": melhor["sigma_sc_corr_MPa"],
+            "Asc_req_cm2": melhor["Asc_cm2"],
+            "Ast_req_cm2": melhor["Ast_cm2"],
+            "As_req_cm2": melhor["As_total_cm2"],
+            "compressao_em_cedencia": melhor["compressao_em_cedencia"],
+            "armadura_oposta_em_cedencia": melhor["armadura_oposta_em_cedencia"],
+            "armadura_oposta_estado": melhor["armadura_oposta_estado"],
+        },
+        "equilibrio": {
+            "F_c_kN": melhor["F_c_kN"],
+            "F_sc_kN": melhor["F_sc_kN"],
+            "F_st_kN": melhor["F_st_kN"],
+            "residual_N_kN": melhor["residual_N_kN"],
+            "residual_M_kNm": melhor["residual_M_kNm"],
+        },
+        "numerico": {
+            "metodo": "particao_por_pontos_especiais_varredura_bissecao_e_secao_aurea",
+            "origem_solucao": melhor.get("origem_numerica"),
+            "origem_solucao_label": _rotulo_origem_solucao(melhor.get("origem_numerica")),
+            "convergiu": True,
+            "pontos_especiais": pesquisa["pontos_especiais"],
+            "raizes_Asc_zero_cm": pesquisa["raizes_Asc_zero_cm"],
+            "raizes_Ast_zero_cm": pesquisa["raizes_Ast_zero_cm"],
+            "n_candidatos_admissiveis": pesquisa["n_candidatos_admissiveis"],
+        },
+    }
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+def gerar_memoria_calculo_pilar_flexao_composta(resultado_pilar):
+    """Gera a memória de cálculo detalhada do pilar em flexão composta.
+
+    A estrutura mantém a apresentação histórica da aplicação, com título,
+    relação matemática e substituição numérica. A função não recalcula a
+    solução e utiliza exclusivamente grandezas já obtidas no dimensionamento,
+    no detalhamento construtivo e na verificação resistente final.
+    """
+    if not isinstance(resultado_pilar, dict) or resultado_pilar.get("status") not in ("Sucesso", "Parcial"):
+        raise ValueError("É necessário um resultado de dimensionamento válido para gerar a memória de cálculo.")
+
+    ent = resultado_pilar["entrada"]
+    mat = resultado_pilar["materiais"]
+    sol = resultado_pilar["solucao_teorica"]
+    eq = resultado_pilar["equilibrio"]
+    num = resultado_pilar["numerico"]
+    arm = resultado_pilar.get("armaduras")
+    ver = resultado_pilar.get("verificacao_resistente")
+
+    b = float(ent["b_cm"])
+    h = float(ent["h_cm"])
+    d = float(ent["d_cm"])
+    a = float(ent["a_cm"])
+    N = float(ent["N_Ed_kN"])
+    M = float(ent["M_Ed_kNm"])
+    fck = float(ent["f_ck_MPa"])
+    fyk = float(ent["f_yk_MPa"])
+    acc = float(ent["alpha_cc"])
+    fcd = float(mat["f_cd_MPa"])
+    fyd = float(mat["f_yd_MPa"])
+    eyd = float(mat["epsilon_yd"])
+    e = float(resultado_pilar["solicitacoes"]["e_cm"])
+    X = float(sol["X_cm"])
+    eps_sc = float(sol["epsilon_sc"])
+    eps_st = float(sol["epsilon_st"])
+    sig_sc = float(sol["sigma_sc_MPa"])
+    sig_st = float(sol["sigma_st_MPa"])
+    sig_sc_corr = float(sol["sigma_sc_corr_MPa"])
+    Asc = float(sol["Asc_req_cm2"])
+    Ast = float(sol["Ast_req_cm2"])
+    As = float(sol["As_req_cm2"])
+    Fc = float(eq["F_c_kN"])
+    Fsc = float(eq["F_sc_kN"])
+    Fst = float(eq["F_st_kN"])
+
+    bloco = PILAR_LAMBDA_BLOCO * X
+    y_fc = 0.5 * bloco
+    num_asc = N * (e + d - h / 2.0) - Fc * (d - y_fc)
+    den_asc = 0.1 * sig_sc_corr * (d - a)
+    momento_acao = N * (e + d - h / 2.0)
+    momento_betao = Fc * (d - y_fc)
+    sinal_ast = 1.0 if X < d else -1.0
+    num_ast = Fc + Fsc - N
+    den_ast = 0.1 * sinal_ast * sig_st
+
+    estado_sc = "em cedência" if sol["compressao_em_cedencia"] else "em regime elástico"
+    estado_st = "em cedência" if sol["armadura_oposta_em_cedencia"] else "em regime elástico"
+    natureza_st = "tração" if sol["armadura_oposta_estado"] == "tracao" else "compressão"
+    sinal_txt = "+" if sinal_ast > 0 else "-"
+
+    passos = []
+    passos.append(_passo(
+        "1. Resistências de cálculo dos materiais",
+        r"f_{cd}=\frac{\alpha_{cc}f_{ck}}{\gamma_c}\ ;\ f_{yd}=\frac{f_{yk}}{\gamma_s}\ ;\ \varepsilon_{yd}=\frac{f_{yd}}{E_s}",
+        _html_substituicao(
+            f"f_cd = ({_fmt_pt2(acc)} × {_fmt_pt2(fck)}) / {_fmt_pt2(PILAR_GAMMA_C)} = {_fmt_pt2(fcd)} MPa",
+            f"f_yd = {_fmt_pt2(fyk)} / {_fmt_pt2(PILAR_GAMMA_S)} = {_fmt_pt2(fyd)} MPa",
+            f"ε_yd = {_fmt_pt2(fyd)} / {_fmt_pt2(PILAR_E_S_MPA)} = {_fmt_eps4(eyd)} ≈ {_fmt_eps4(eyd*1000.0)} ‰",
+            f"ε_cu3 = {_fmt_eps4(PILAR_EPSILON_CU3)} = {_fmt_eps4(PILAR_EPSILON_CU3*1000.0)} ‰",
+        ),
+    ))
+
+    passos.append(_passo(
+        "2. Excentricidade da força normal",
+        r"e=\frac{M_{Ed}}{N_{Ed}}\ ;\ e[cm]=100\frac{M_{Ed}[kNm]}{N_{Ed}[kN]}",
+        _html_substituicao(
+            f"e = 100 × {_fmt_pt2(M)} / {_fmt_pt2(N)} = {_fmt_pt2(e)} cm",
+        ),
+    ))
+
+    origem_label = num.get("origem_solucao_label") or _rotulo_origem_solucao(num.get("origem_solucao"))
+    passos.append(_passo(
+        "3. Pesquisa da posição do eixo neutro X",
+        r"a^\prime<X<h\ ;\ X\neq d\ ;\ A_s(X)=A_{sc}(X)+A_{st}(X)",
+        _html_substituicao(
+            f"Domínio pesquisado: a′ = {_fmt_pt2(a)} cm < X < {_fmt_pt2(h)} cm, com X ≠ d = {_fmt_pt2(d)} cm.",
+            "O domínio é dividido nos pontos em que a lei constitutiva ou a admissibilidade mudam. As fronteiras e os mínimos são depois refinados numericamente.",
+            f"Origem do candidato selecionado: {origem_label}.",
+            f"X_dim = {_fmt_pt2(X)} cm e A_s,req = {_fmt_pt2(As)} cm².",
+        ),
+    ))
+
+    passos.append(_passo(
+        "4. Compatibilidade de deformações",
+        r"\varepsilon_{sc}=\varepsilon_{cu3}\left(1-\frac{a^\prime}{X}\right)\ ;\ \varepsilon_{st}=\varepsilon_{cu3}\left(\frac{d}{X}-1\right)",
+        _html_substituicao(
+            f"a = h − d = {_fmt_pt2(h)} − {_fmt_pt2(d)} = {_fmt_pt2(h-d)} cm; a′ = {_fmt_pt2(a)} cm",
+            f"ε_sc = {_fmt_eps4(PILAR_EPSILON_CU3*1000.0)} ‰ × (1 − {_fmt_pt2(a)}/{_fmt_pt2(X)}) ≈ {_fmt_eps4(eps_sc*1000.0)} ‰",
+            f"ε_st = {_fmt_eps4(PILAR_EPSILON_CU3*1000.0)} ‰ × ({_fmt_pt2(d)}/{_fmt_pt2(X)} − 1) ≈ {_fmt_eps4(eps_st*1000.0)} ‰",
+            f"Face comprimida: {estado_sc}. Face oposta: {natureza_st}, {estado_st}.",
+        ),
+    ))
+
+    passos.append(_passo(
+        "5. Tensões nas armaduras e correção da face comprimida",
+        r"|\sigma_s|=\min(E_s|\varepsilon_s|\ ;\ f_{yd})\ ;\ \sigma'_{sc}=\sigma_{sc}-f_{cd}",
+        _html_substituicao(
+            f"σ_sc = mín({_fmt_pt2(PILAR_E_S_MPA)} × |{_fmt_eps4(eps_sc*1000.0)}| / 1000; {_fmt_pt2(fyd)}) ≈ {_fmt_pt2(sig_sc)} MPa",
+            f"σ_st = mín({_fmt_pt2(PILAR_E_S_MPA)} × |{_fmt_eps4(eps_st*1000.0)}| / 1000; {_fmt_pt2(fyd)}) ≈ {_fmt_pt2(sig_st)} MPa",
+            f"σ'_sc = {_fmt_pt2(sig_sc)} − {_fmt_pt2(fcd)} ≈ {_fmt_pt2(sig_sc_corr)} MPa.",
+        ),
+    ))
+
+    passos.append(_passo(
+        "6. Resultante do bloco comprimido de betão",
+        r"F_c=f_{cd}\,b\,(0.8X)\ ;\ y_c=0.4X",
+        _html_substituicao(
+            f"0,8X = 0,8 × {_fmt_pt2(X)} ≈ {_fmt_pt2(bloco)} cm",
+            f"y_c = 0,4 × {_fmt_pt2(X)} ≈ {_fmt_pt2(y_fc)} cm",
+            f"f_cd = {_fmt_eps4(.1*fcd)} kN/cm² (equivalente a {_fmt_pt2(fcd)} MPa)",
+            f"F_c ≈ {_fmt_eps4(.1*fcd)} × {_fmt_pt2(b)} × {_fmt_pt2(bloco)} ≈ {_fmt_pt2(Fc)} kN",
+        ),
+    ))
+
+    passos.append(_passo(
+        "7. Área requerida da armadura da face comprimida",
+        r"A_{sc}=\frac{N_{Ed}(e+d-h/2)-F_c(d-0.4X)}{\sigma'_{sc}(d-a^\prime)}",
+        _html_substituicao(
+            f"Parcela das ações: N_Ed(e + d − h/2) = {_fmt_pt2(N)} × ({_fmt_pt2(e)} + {_fmt_pt2(d)} − {_fmt_pt2(h)}/2) ≈ {_fmt_pt2(momento_acao)} kN·cm",
+            f"Parcela do betão: F_c(d − 0,4X) = {_fmt_pt2(Fc)} × ({_fmt_pt2(d)} − {_fmt_pt2(y_fc)}) ≈ {_fmt_pt2(momento_betao)} kN·cm",
+            f"Diferença de momentos = {_fmt_pt2(momento_acao)} − {_fmt_pt2(momento_betao)} ≈ {_fmt_pt2(num_asc)} kN·cm",
+            f"σ′_sc = {_fmt_eps4(.1*sig_sc_corr)} kN/cm² (tensão corrigida convertida de MPa)",
+            f"Coeficiente da armadura: σ′_sc(d − a′) ≈ {_fmt_eps4(.1*sig_sc_corr)} × ({_fmt_pt2(d)} − {_fmt_pt2(a)}) ≈ {_fmt_pt2(den_asc)} kN·cm/cm²",
+            f"A_sc,req = {_fmt_pt2(num_asc)} / {_fmt_pt2(den_asc)} ≈ {_fmt_pt2(Asc)} cm²",
+            "Os valores intermédios impressos estão arredondados; a área é determinada com precisão interna.",
+            "Se a área calculada atravessar valores negativos, a pesquisa localiza a fronteira A_sc = 0 e avalia a solução sem armadura resistente requerida nessa face.",
+        ),
+    ))
+
+    passos.append(_passo(
+        "8. Área requerida da armadura da face oposta",
+        (r"F_{sc}=\sigma'_{sc}A_{sc};\\ "
+         r"F_{st}=|\sigma_{st}|A_{st};\\ "
+         r"A_{st}=\frac{F_c+F_{sc}-N_{Ed}}{\pm\sigma_{st}}"),
+        _html_substituicao(
+            "Tensões em kN/cm², áreas em cm²; 1 MPa = 0,1 kN/cm².",
+            f"F_sc ≈ {_fmt_eps4(.1*sig_sc_corr)} × {_fmt_pt2(Asc)} ≈ {_fmt_pt2(Fsc)} kN",
+            f"Como X {'<' if X < d else '>'} d, a contribuição da armadura da face oposta é considerada com sinal {sinal_txt}.",
+            f"Força necessária na face oposta: F_c + F_sc − N_Ed ≈ {_fmt_pt2(Fc)} + {_fmt_pt2(Fsc)} − {_fmt_pt2(N)} ≈ {_fmt_pt2(num_ast)} kN",
+            f"Contribuição por cm²: {sinal_txt}{_fmt_eps4(.1*sig_st)} ≈ {_fmt_pt2(den_ast)} kN/cm²",
+            f"A_st,req = {_fmt_pt2(num_ast)} / {_fmt_pt2(den_ast)} ≈ {_fmt_pt2(Ast)} cm²",
+            f"F_st ≈ {_fmt_eps4(.1*sig_st)} × {_fmt_pt2(Ast)} ≈ {_fmt_pt2(Fst)} kN (módulo; natureza {'tracionada' if sinal_ast > 0 else 'comprimida'})",
+        ),
+    ))
+
+    passos.append(_passo(
+        "9. Área longitudinal total requerida",
+        r"A_s=A_{sc}+A_{st}",
+        _html_substituicao(
+            f"A_s,req ≈ {_fmt_pt2(Asc)} + {_fmt_pt2(Ast)} ≈ {_fmt_pt2(As)} cm²",
+            f"Residual axial do dimensionamento = {_fmt_pt2(eq['residual_N_kN'])} kN",
+            f"Residual de momentos do dimensionamento = {_fmt_pt2(eq['residual_M_kNm'])} kNm",
+        ),
+    ))
+
+    # A memória teórica termina após o equilíbrio das áreas requeridas.
+    # Não se apresentam verificações de uma secção fornecida sem varões.
+    if arm is None or ver is None:
+        resultado = dict(resultado_pilar)
+        resultado["passos"] = passos
+        resultado["memoria_calculo"] = {
+            "versao": "memoria_detalhada",
+            "metodologia": "Compatibilidade de deformações, equilíbrio de forças e de momentos",
+            "n_passos": len(passos),
+            "estado": "dimensionamento_teorico_sem_detalhamento",
+        }
+        return resultado
+
+    sc = arm["face_comprimida"]
+    st = arm["face_oposta"]
+    parametros = arm["parametros_construtivos"]
+    nota_sc = (
+        "A_sc,req = 0, pelo que a camada da face comprimida tem natureza exclusivamente construtiva."
+        if not sc.get("teoricamente_necessaria", True)
+        else "A camada da face comprimida participa na resistência e satisfaz A_sc,prov ≥ A_sc,req."
+    )
+    passos.append(_passo(
+        "10. Armaduras da secção",
+        r"A_{prov}=\sum\frac{\pi\phi_i^2}{4}\ ;\ A_{prov}\geq A_{req}",
+        _html_substituicao(
+            "A área de cada varão resulta da área geométrica da sua secção circular. As áreas dos varões da face são somadas e a solução só é aceite quando a área fornecida não é inferior à área requerida.",
+            f"Parâmetros geométricos: c_nom = {_fmt_pt2(parametros['c_nom_cm'])} cm; Ø_est = {_fmt_pt2(parametros['phi_estribo_mm'])} mm; d_g = {_fmt_pt2(parametros['dg_mm'])} mm.",
+            f"Face comprimida: {sc['combinacao_str']} → A_sc,prov = {_fmt_pt2(arm['Asc_prov_cm2'])} cm². {nota_sc}",
+            f"Face oposta: {st['combinacao_str']} → A_st,prov = {_fmt_pt2(arm['Ast_prov_cm2'])} cm².",
+            f"A_s,prov = {_fmt_pt2(arm['As_prov_cm2'])} cm².",
+            "Entre as combinações geometricamente admissíveis, a aplicação ordena as alternativas por menor excesso de área, menor número de varões, menor diversidade de diâmetros e menor diâmetro máximo. Esta ordenação é um critério computacional de seleção, não uma nova relação resistente da secção.",
+        ),
+    ))
+
+    Xr = float(ver["X_cm"])
+    passos.append(_passo(
+        "11. Reequilíbrio axial com as armaduras fornecidas",
+        r"N_{Rd}(X)=F_c+F_{sc}+F_{st,assinado}=N_{Ed}",
+        _html_substituicao(
+            "A substituição das áreas requeridas por combinações discretas altera as resultantes internas. Por essa razão, a posição do eixo neutro é novamente determinada impondo o equilíbrio das forças axiais da secção.",
+            f"Com A_sc,prov = {_fmt_pt2(arm['Asc_prov_cm2'])} cm² e A_st,prov = {_fmt_pt2(arm['Ast_prov_cm2'])} cm², resolve-se N_Rd(X) = N_Ed.",
+            f"X_resistente = {_fmt_pt2(Xr)} cm",
+            f"F_c = {_fmt_pt2(ver['F_c_kN'])} kN; F_sc = {_fmt_pt2(ver['F_sc_kN'])} kN; |F_st| = {_fmt_pt2(ver['F_st_kN'])} kN.",
+            f"N_Rd = {_fmt_pt2(ver['N_Rd_kN'])} kN; N_Ed = {_fmt_pt2(N)} kN; residual = {_fmt_pt2(ver['residual_N_kN'])} kN.",
+        ),
+    ))
+
+    verificacao_txt = "SATISFEITA" if ver["verificacao_resistente"] else "NÃO SATISFEITA"
+    passos.append(_passo(
+        "12. Momento resistente da secção fornecida",
+        r"M_{Rd}=\sum F_i z_i\ ;\ M_{Ed}\leq M_{Rd}",
+        _html_substituicao(
+            "Depois de estabelecido o equilíbrio axial, o momento resistente é obtido pelo somatório dos momentos das resultantes internas relativamente ao centro geométrico da secção. Os braços z_i são as distâncias entre cada resultante e esse ponto de referência.",
+            f"M_Rd = {_fmt_pt2(ver['M_Rd_kNm'])} kNm",
+            f"M_Ed = {_fmt_pt2(M)} kNm",
+            f"Margem M_Rd - M_Ed = {_fmt_pt2(ver['margem_M_kNm'])} kNm",
+            f"Utilização = {_fmt_pt2(ver['utilizacao_momento_pct'])} %",
+            f"Verificação M_Ed ≤ M_Rd: {verificacao_txt}.",
+        ),
+    ))
+
+    passos.append(_passo(
+        "13. Síntese final",
+        r"A_{sc,prov}\geq A_{sc,req}\ ;\ A_{st,prov}\geq A_{st,req}\ ;\ N_{Rd}\approx N_{Ed}\ ;\ M_{Rd}\geq M_{Ed}",
+        _html_substituicao(
+            "A síntese não introduz uma equação adicional. Reúne as condições já verificadas nas etapas anteriores para apresentar, de forma compacta, a conclusão do dimensionamento.",
+            f"A_sc,req = {_fmt_pt2(Asc)} cm²; A_sc,prov = {_fmt_pt2(arm['Asc_prov_cm2'])} cm².",
+            f"A_st,req = {_fmt_pt2(Ast)} cm²; A_st,prov = {_fmt_pt2(arm['Ast_prov_cm2'])} cm².",
+            f"X_dim = {_fmt_pt2(X)} cm; X_resistente = {_fmt_pt2(Xr)} cm.",
+            f"M_Rd = {_fmt_pt2(ver['M_Rd_kNm'])} kNm {'≥' if ver['verificacao_resistente'] else '<'} M_Ed = {_fmt_pt2(M)} kNm.",
+            "Resultado final: a secção é validada com as áreas discretas efetivamente selecionadas." if ver["verificacao_resistente"] else "Resultado final: a secção fornecida não satisfaz a verificação resistente.",
+        ),
+    ))
+
+    resultado = dict(resultado_pilar)
+    resultado["mensagem"] = (
+        "Dimensionamento do pilar e verificação da secção fornecida concluídos com sucesso."
+        if ver["verificacao_resistente"]
+        else "Dimensionamento concluído, mas a secção fornecida não satisfaz a verificação resistente."
+    )
+    resultado["passos"] = passos
+    resultado["memoria_calculo"] = {
+        "versao": "memoria_detalhada",
+        "metodologia": "Compatibilidade de deformações, equilíbrio de forças e equilíbrio de momentos",
+        "n_passos": len(passos),
+        "estado": "dimensionamento_teorico_detalhamento_e_verificacao_final",
+    }
+    return resultado
+
+
+# ==============================================================================
+# CAMADA GRÁFICA DO PILAR
+# ==============================================================================
+#
+# As funções abaixo não resolvem novamente o problema resistente. Recebem o
+# resultado já dimensionado, detalhado e verificado e representam graficamente
+# apenas as grandezas nele armazenadas.
+
+
+def _resultado_pilar_pronto_para_graficos(resultado_pilar):
+    """Lê o estado final fornecido ou o dimensionamento sem depender do seletor.
+
+    No segundo caso, as forças e tensões provêm estritamente da solução
+    dimensionada. Não existe MRd de armaduras fornecidas nesse percurso.
+    """
+    if not isinstance(resultado_pilar, dict) or resultado_pilar.get("status") not in ("Sucesso", "Parcial"):
+        raise ValueError("É necessário um resultado de dimensionamento válido para gerar os gráficos.")
+    entrada = resultado_pilar["entrada"]
+    if "armaduras" in resultado_pilar and "verificacao_resistente" in resultado_pilar:
+        return entrada, resultado_pilar["armaduras"], resultado_pilar["verificacao_resistente"]
+    sol = resultado_pilar["solucao_teorica"]
+    eq = resultado_pilar["equilibrio"]
+    estado = {
+        **sol,
+        **eq,
+        "N_Ed_kN": entrada["N_Ed_kN"],
+        "F_st_assinado_kN": (-eq["F_st_kN"] if sol["armadura_oposta_estado"] == "tracao"
+                              else eq["F_st_kN"]),
+    }
+    return entrada, None, estado
+
+
+def gerar_secao_pilar_svg(resultado_pilar):
+    """Desenha a secção, armaduras fornecidas e eixo neutro resistente final."""
+    from html import escape
+
+    entrada, arm, ver = _resultado_pilar_pronto_para_graficos(resultado_pilar)
+    b_mm = float(entrada["b_cm"]) * 10.0
+    h_mm = float(entrada["h_cm"]) * 10.0
+    a_mm = float(entrada["a_cm"]) * 10.0
+    d_mm = float(entrada["d_cm"]) * 10.0
+    x_neutro_mm = float(ver["X_cm"]) * 10.0
+    c_nom_mm = float(arm["parametros_construtivos"]["c_nom_cm"]) * 10.0 if arm else 0.0
+    phi_est_mm = float(arm["parametros_construtivos"]["phi_estribo_mm"]) if arm else 0.0
+
+    width, height = 840.0, 530.0
+    max_w, max_h = 400.0, 390.0
+    scale = min(max_w / b_mm, max_h / h_mm)
+    sec_w, sec_h = b_mm * scale, h_mm * scale
+    x0, y0 = 175.0, 70.0
+
+    def px_x(x_mm):
+        return x0 + float(x_mm) * scale
+
+    def px_y(y_mm):
+        return y0 + float(y_mm) * scale
+
+    out = [f'<svg width="100%" viewBox="0 0 {width:g} {height:g}" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Secção resistente do pilar ">']
+    out.append('<rect width="840" height="530" fill="white"/>')
+    out.append('<defs><marker id="arr-dim-pfc" markerWidth="8" markerHeight="8" refX="4" refY="4" orient="auto"><path d="M8,0 L0,4 L8,8" fill="none" stroke="#64748b" stroke-width="1.2"/></marker></defs>')
+    out.append('<style>.t{font-family:Arial,sans-serif;font-size:13px;fill:#243447}.s{font-family:Arial,sans-serif;font-size:11px;fill:#64748b}.b{font-family:Arial,sans-serif;font-size:14px;font-weight:700;fill:#1f3c58}</style>')
+
+    out.append(f'<rect x="{x0}" y="{y0}" width="{sec_w}" height="{sec_h}" rx="2" fill="#eef2f5" stroke="#475569" stroke-width="2"/>')
+
+    inset = c_nom_mm * scale
+    est_stroke = max(1.5, phi_est_mm * scale * 0.28)
+    if sec_w > 2 * inset and sec_h > 2 * inset:
+        out.append(f'<rect x="{x0+inset}" y="{y0+inset}" width="{sec_w-2*inset}" height="{sec_h-2*inset}" rx="8" fill="none" stroke="#64748b" stroke-width="{est_stroke:.2f}"/>')
+
+    def bars(face_data, fill, stroke):
+        for pos in face_data.get("posicoes", []):
+            cx = px_x(pos["x_mm"])
+            cy = px_y(pos["y_mm"])
+            r = max(4.0, float(pos["phi_mm"]) * scale / 2.0)
+            out.append(f'<circle cx="{cx:.2f}" cy="{cy:.2f}" r="{r:.2f}" fill="{fill}" stroke="{stroke}" stroke-width="1.5"/>')
+
+    if arm:
+        bars(arm["face_comprimida"], "#d97706", "#92400e")
+        bars(arm["face_oposta"], "#2563eb", "#1e3a8a")
+    else:
+        # No dimensionamento não se desenham varões fictícios: só as cotas
+        # da armadura requerida, em linha horizontal tracejada.
+        for cota, legenda, cor in ((a_mm, "A_sc,req", "#d97706"),
+                                    (d_mm, "A_st,req", "#2563eb")):
+            yy = px_y(cota)
+            out.append(f'<line x1="{x0+8:.2f}" y1="{yy:.2f}" x2="{x0+sec_w-8:.2f}" y2="{yy:.2f}" stroke="{cor}" stroke-width="2" stroke-dasharray="5 5"/>')
+
+    yn = px_y(x_neutro_mm)
+    out.append(f'<line x1="{x0-18}" y1="{yn:.2f}" x2="{x0+sec_w+18}" y2="{yn:.2f}" stroke="#7c3aed" stroke-width="2" stroke-dasharray="7 5"/>')
+    out.append(f'<text x="{x0+sec_w+24}" y="{yn+4:.2f}" class="b" fill="#7c3aed">X = {_fmt_pt2(ver["X_cm"])} cm</text>')
+
+    # Cotas principais, sem inferir novas grandezas mecânicas.
+    y_dim = y0 - 28
+    out.append(f'<line x1="{x0}" y1="{y_dim}" x2="{x0+sec_w}" y2="{y_dim}" stroke="#64748b" marker-start="url(#arr-dim-pfc)" marker-end="url(#arr-dim-pfc)"/>')
+    out.append(f'<text x="{x0+sec_w/2:.2f}" y="{y_dim-8}" text-anchor="middle" class="t">b = {_fmt_pt2(entrada["b_cm"])} cm</text>')
+
+    x_dim = x0 - 38
+    out.append(f'<line x1="{x_dim}" y1="{y0}" x2="{x_dim}" y2="{y0+sec_h}" stroke="#64748b" marker-start="url(#arr-dim-pfc)" marker-end="url(#arr-dim-pfc)"/>')
+    out.append(f'<text x="{x_dim-10}" y="{y0+sec_h/2:.2f}" text-anchor="middle" class="t" transform="rotate(-90 {x_dim-10} {y0+sec_h/2:.2f})">h = {_fmt_pt2(entrada["h_cm"])} cm</text>')
+
+    # Cotas a e d indicadas na lateral direita.
+    xr = x0 + sec_w + 135
+    for value_mm, label, color in ((a_mm, f'a′ = {_fmt_pt2(entrada["a_cm"])} cm', '#d97706'), (d_mm, f'd = {_fmt_pt2(entrada["d_cm"])} cm', '#2563eb')):
+        yy = px_y(value_mm)
+        out.append(f'<line x1="{x0+sec_w+8}" y1="{yy:.2f}" x2="{xr-8}" y2="{yy:.2f}" stroke="{color}" stroke-dasharray="3 3"/>')
+        out.append(f'<text x="{xr}" y="{yy+4:.2f}" class="t" fill="{color}">{escape(label)}</text>')
+
+    if arm:
+        out.append(f'<text x="{x0}" y="{y0+sec_h+38}" class="b">Face comprimida: {escape(arm["face_comprimida"]["combinacao_str"])}</text>')
+        out.append(f'<text x="{x0}" y="{y0+sec_h+60}" class="b">Face oposta: {escape(arm["face_oposta"]["combinacao_str"])}</text>')
+        out.append(f'<text x="{x0}" y="{y0+sec_h+82}" class="s">A_sc,prov = {_fmt_pt2(arm["Asc_prov_cm2"])} cm²; A_st,prov = {_fmt_pt2(arm["Ast_prov_cm2"])} cm²</text>')
+    else:
+        out.append(f'<text x="{x0}" y="{y0+sec_h+38}" class="b">Dimensionamento — posições das áreas requeridas</text>')
+        out.append(f'<text x="{x0}" y="{y0+sec_h+60}" class="b" style="fill:#d97706">A_sc,req = {_fmt_pt2(ver["Asc_req_cm2"])} cm²</text>')
+        out.append(f'<text x="{x0+255}" y="{y0+sec_h+60}" class="b" style="fill:#2563eb">A_st,req = {_fmt_pt2(ver["Ast_req_cm2"])} cm²</text>')
+        out.append(f'<text x="{x0}" y="{y0+sec_h+82}" class="s">Secção dimensionada — áreas de armadura requeridas.</text>')
+    out.append('</svg>')
+    return ''.join(out)
+
+
+def gerar_diagrama_deformacoes_pilar_svg(resultado_pilar):
+    """Representa a compatibilidade linear de deformações do estado resistente final."""
+    entrada, _arm, ver = _resultado_pilar_pronto_para_graficos(resultado_pilar)
+    h_cm = float(entrada["h_cm"])
+    a_cm = float(entrada["a_cm"])
+    d_cm = float(entrada["d_cm"])
+    X_cm = float(ver["X_cm"])
+
+    # Convenção gráfica: compressão negativa, tração positiva. Os módulos das
+    # deformações das armaduras são os já armazenados no resultado resistente.
+    eps_top = -PILAR_EPSILON_CU3
+    eps_bottom = PILAR_EPSILON_CU3 * (h_cm / X_cm - 1.0)
+    eps_sc_plot = -abs(float(ver["epsilon_sc"]))
+    eps_st_plot = abs(float(ver["epsilon_st"])) if ver["armadura_oposta_estado"] == "tracao" else -abs(float(ver["epsilon_st"]))
+
+    width, height = 820.0, 440.0
+    top, bottom = 60.0, 355.0
+    axis_x = 405.0
+    geom_h = bottom - top
+    max_eps = max(abs(eps_top), abs(eps_bottom), abs(eps_sc_plot), abs(eps_st_plot), 1e-9)
+    scale = 175.0 / max_eps
+
+    def yp(y_cm):
+        return top + geom_h * y_cm / h_cm
+
+    def xp(eps):
+        return axis_x + eps * scale
+
+    out = [f'<svg width="100%" viewBox="0 0 {width:g} {height:g}" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Diagrama de deformações do pilar ">']
+    out.append('<rect width="820" height="440" fill="white"/>')
+    out.append('<style>.t{font-family:Arial,sans-serif;font-size:13px;fill:#243447}.s{font-family:Arial,sans-serif;font-size:11px;fill:#64748b}.b{font-family:Arial,sans-serif;font-size:14px;font-weight:700;fill:#1f3c58}</style>')
+    out.append(f'<line x1="{axis_x}" y1="{top-20}" x2="{axis_x}" y2="{bottom+15}" stroke="#475569" stroke-width="1.4"/>')
+    out.append(f'<text x="{axis_x-110}" y="{bottom+42}" class="s">compressão ←</text><text x="{axis_x+38}" y="{bottom+42}" class="s">→ tração</text>')
+
+    # Linha linear de deformações ao longo de toda a altura.
+    out.append(f'<line x1="{xp(eps_top):.2f}" y1="{top}" x2="{xp(eps_bottom):.2f}" y2="{bottom}" stroke="#334155" stroke-width="3"/>')
+    yx = yp(X_cm)
+    out.append(f'<line x1="{axis_x-190}" y1="{yx:.2f}" x2="{axis_x+190}" y2="{yx:.2f}" stroke="#7c3aed" stroke-dasharray="6 5"/>')
+    out.append(f'<text x="{axis_x+198}" y="{yx+4:.2f}" class="t">X = {_fmt_pt2(X_cm)} cm</text>')
+
+    points = [
+        (0.0, eps_top, 'εcu3', '#0f766e'),
+        (a_cm, eps_sc_plot, 'εsc', '#d97706'),
+        (d_cm, eps_st_plot, 'εst', '#2563eb'),
+    ]
+    for y_cm, eps, label, color in points:
+        yy, xx = yp(y_cm), xp(eps)
+        out.append(f'<circle cx="{xx:.2f}" cy="{yy:.2f}" r="5" fill="{color}"/>')
+        out.append(f'<line x1="{axis_x}" y1="{yy:.2f}" x2="{xx:.2f}" y2="{yy:.2f}" stroke="{color}" stroke-dasharray="3 3"/>')
+        out.append(f'<text x="{xx + (10 if eps >= 0 else -10):.2f}" y="{yy-8:.2f}" text-anchor="{"start" if eps >= 0 else "end"}" class="t">{label} = {_fmt_eps4(eps*1000.0)} ‰</text>')
+
+    eps_yd = float(resultado_pilar["materiais"]["epsilon_yd"])
+    for e, lbl in ((-eps_yd, '−εyd'), (eps_yd, '+εyd')):
+        xx = xp(e)
+        out.append(f'<line x1="{xx:.2f}" y1="{top}" x2="{xx:.2f}" y2="{bottom}" stroke="#94a3b8" stroke-dasharray="4 4"/>')
+        out.append(f'<text x="{xx:.2f}" y="{top-8}" text-anchor="middle" class="s">{lbl}</text>')
+    titulo = "Compatibilidade de deformações, estado resistente final" if _arm else "Compatibilidade de deformações, dimensionamento"
+    out.append(f'<text x="28" y="28" class="b">{titulo}</text>')
+    out.append('</svg>')
+    return ''.join(out)
+
+
+def gerar_diagrama_tensoes_pilar_svg(resultado_pilar):
+    """Representa f_cd e as tensões reais das duas armaduras do estado final."""
+    entrada, arm, ver = _resultado_pilar_pronto_para_graficos(resultado_pilar)
+    h_cm = float(entrada["h_cm"])
+    a_cm = float(entrada["a_cm"])
+    d_cm = float(entrada["d_cm"])
+    X_cm = float(ver["X_cm"])
+    f_cd = float(resultado_pilar["materiais"]["f_cd_MPa"])
+    sigma_sc = float(ver["sigma_sc_MPa"])
+    sigma_st = float(ver["sigma_st_MPa"])
+    sigma_sc_corr = float(ver["sigma_sc_corr_MPa"])
+    st_signed = sigma_st if ver["armadura_oposta_estado"] == "tracao" else -sigma_st
+
+    width, height = 820.0, 440.0
+    top, bottom = 60.0, 355.0
+    axis_x = 405.0
+    geom_h = bottom - top
+    max_sigma = max(f_cd, sigma_sc, sigma_st, 1.0)
+    scale = 180.0 / max_sigma
+
+    def yp(y_cm):
+        return top + geom_h * y_cm / h_cm
+
+    def xp(sig):
+        # compressão negativa, tração positiva no gráfico.
+        return axis_x + sig * scale
+
+    out = [f'<svg width="100%" viewBox="0 0 {width:g} {height:g}" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Diagrama de tensões do pilar ">']
+    out.append('<rect width="820" height="440" fill="white"/>')
+    out.append('<style>.t{font-family:Arial,sans-serif;font-size:13px;fill:#243447}.s{font-family:Arial,sans-serif;font-size:11px;fill:#64748b}.b{font-family:Arial,sans-serif;font-size:14px;font-weight:700;fill:#1f3c58}</style>')
+    out.append(f'<line x1="{axis_x}" y1="{top-18}" x2="{axis_x}" y2="{bottom+15}" stroke="#475569"/>')
+    out.append(f'<text x="{axis_x-115}" y="{bottom+42}" class="s">compressão ←</text><text x="{axis_x+38}" y="{bottom+42}" class="s">→ tração</text>')
+
+    # Bloco retangular equivalente do betão, 0,8 X, com f_cd constante.
+    block_h = yp(min(h_cm, 0.8 * X_cm)) - top
+    xfc = xp(-f_cd)
+    out.append(f'<rect x="{xfc:.2f}" y="{top}" width="{axis_x-xfc:.2f}" height="{max(0.0,block_h):.2f}" fill="#99f6e4" stroke="#0f766e" stroke-width="1.5"/>')
+    out.append(f'<text x="{xfc-8:.2f}" y="{top+18}" text-anchor="end" class="t">fcd = {_fmt_pt2(f_cd)} MPa</text>')
+
+    area_sc = (float(arm['Asc_prov_cm2']) if arm
+               else float(ver.get('Asc_req_cm2', 0.0)))
+    steel = []
+    if area_sc > 1e-10:
+        steel.append((a_cm, -sigma_sc, f'σsc = {_fmt_pt2(sigma_sc)} MPa', '#d97706'))
+    steel.append((d_cm, st_signed, f'σst = {_fmt_pt2(sigma_st)} MPa', '#2563eb'))
+    for y_cm, sig, label, color in steel:
+        yy, xx = yp(y_cm), xp(sig)
+        out.append(f'<line x1="{axis_x}" y1="{yy:.2f}" x2="{xx:.2f}" y2="{yy:.2f}" stroke="{color}" stroke-width="5"/>')
+        out.append(f'<circle cx="{xx:.2f}" cy="{yy:.2f}" r="5" fill="{color}"/>')
+        out.append(f'<text x="{xx + (10 if sig >= 0 else -10):.2f}" y="{yy-8:.2f}" text-anchor="{"start" if sig >= 0 else "end"}" class="t">{label}</text>')
+
+    out.append(f'<text x="30" y="28" class="b">{"Tensões da secção fornecida" if arm else "Tensões do dimensionamento"}</text>')
+    nota_sc = (f'Correção da armadura comprimida usada no equilíbrio: σ′sc = {_fmt_pt2(sigma_sc_corr)} MPa.'
+               if area_sc > 1e-10 else
+               'Sem armadura superior resistente no dimensionamento; a posição a′ é uma referência geométrica.')
+    out.append(f'<text x="30" y="410" class="s">{nota_sc}</text>')
+    out.append('</svg>')
+    return ''.join(out)
+
+
+def gerar_diagrama_forcas_pilar_svg(resultado_pilar):
+    """Representa as resultantes internas já calculadas no estado resistente."""
+    entrada, arm, ver = _resultado_pilar_pronto_para_graficos(resultado_pilar)
+    h_cm = float(entrada["h_cm"])
+    a_cm = float(entrada["a_cm"])
+    d_cm = float(entrada["d_cm"])
+    X_cm = float(ver["X_cm"])
+    Fc = float(ver["F_c_kN"])
+    Fsc = float(ver["F_sc_kN"])
+    Fst = float(ver["F_st_kN"])
+    Fst_signed = float(ver["F_st_assinado_kN"])
+    NEd = float(ver["N_Ed_kN"])
+    y_fc = 0.4 * X_cm
+
+    width, height = 820.0, 462.0
+    top, bottom = 60.0, 355.0
+    axis_x = 405.0
+    geom_h = bottom - top
+    max_f = max(abs(Fc), abs(Fsc), abs(Fst), abs(NEd), 1.0)
+    scale = 155.0 / max_f
+
+    def yp(y_cm):
+        return top + geom_h * y_cm / h_cm
+
+    def arrow(y_cm, force_signed, label, color, texto_y=None):
+        # Convenção visual comum à viga: compressão à esquerda, tração à direita.
+        # Só os sentidos gráficos são invertidos; forças e equilíbrio não mudam.
+        yy = yp(y_cm)
+        x2 = axis_x - force_signed * scale
+        offset = 12.0 if force_signed >= 0 else -12.0
+        ponta = (f'{x2:.2f},{yy:.2f} {x2 + offset:.2f},{yy - 7:.2f} '
+                 f'{x2 + offset:.2f},{yy + 7:.2f}')
+        out.append(f'<line x1="{axis_x}" y1="{yy:.2f}" x2="{x2:.2f}" y2="{yy:.2f}" stroke="{color}" stroke-width="4"/>')
+        out.append(f'<polygon points="{ponta}" fill="{color}"/>')
+        ly = yy - 8.0 if texto_y is None else texto_y
+        if abs(ly - (yy - 8.0)) > 8.0:
+            out.append(f'<line x1="{x2:.2f}" y1="{yy:.2f}" x2="{x2-offset:.2f}" y2="{ly+3:.2f}" stroke="{color}" stroke-width="1.2" stroke-dasharray="3 2"/>')
+        out.append(f'<text x="{x2 - offset:.2f}" y="{ly:.2f}" text-anchor="{"end" if force_signed >= 0 else "start"}" class="t" style="fill:{color}">{label}</text>')
+
+    out = [f'<svg width="100%" viewBox="0 0 {width:g} {height:g}" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Resultantes internas do pilar ">']
+    out.append('<rect width="820" height="462" fill="white"/>')
+    out.append('<defs><marker id="arr-force-right-pfc" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto"><path d="M0,0 L8,4 L0,8 z" fill="#475569"/></marker><marker id="arr-force-left-pfc" markerWidth="8" markerHeight="8" refX="1" refY="4" orient="auto"><path d="M8,0 L0,4 L8,8 z" fill="#475569"/></marker></defs>')
+    out.append('<style>.t{font-family:Arial,sans-serif;font-size:13px;fill:#243447}.s{font-family:Arial,sans-serif;font-size:11px;fill:#64748b}.b{font-family:Arial,sans-serif;font-size:14px;font-weight:700;fill:#1f3c58}</style>')
+    out.append(f'<line x1="{axis_x}" y1="{top-18}" x2="{axis_x}" y2="{bottom+15}" stroke="#475569"/>')
+    out.append(f'<text x="{axis_x-155}" y="{bottom+30}" class="s">compressão ←</text><text x="{axis_x+42}" y="{bottom+30}" class="s">→ tração</text>')
+
+    # Fc e Fsc podem atuar praticamente à mesma cota; os rótulos são
+    # deliberadamente desencontrados para preservar a leitura.
+    # A geometria de Fc e Fsc não muda: apenas separam-se os rótulos.
+    area_sc = float(arm['Asc_prov_cm2']) if arm else float(ver.get('Asc_req_cm2', 0.0))
+    proximas = area_sc > 1e-10 and abs(yp(y_fc) - yp(a_cm)) < 42.0
+    texto_fc = min(yp(y_fc), yp(a_cm)) - 15.0 if proximas else None
+    texto_fsc = max(yp(y_fc), yp(a_cm)) + 27.0 if proximas else None
+    arrow(y_fc, Fc, f'Fc = {_fmt_pt2(Fc)} kN', '#0f766e', texto_fc)
+    if area_sc > 1e-10:
+        arrow(a_cm, Fsc, f'Fsc = {_fmt_pt2(Fsc)} kN', '#d97706', texto_fsc)
+    arrow(d_cm, Fst_signed, f'Fst = {_fmt_pt2(Fst)} kN', '#2563eb')
+
+    # Resultante axial externa, desenhada no sentido oposto às compressões
+    # internas: Fc + Fsc = Fst (se tracionada) + NEd.
+    y_mid = yp(h_cm / 2.0)
+    n_len = NEd * scale
+    x_n = axis_x + n_len
+    out.append(f'<line x1="{axis_x}" y1="{y_mid:.2f}" x2="{x_n:.2f}" y2="{y_mid:.2f}" stroke="#7c3aed" stroke-width="3" stroke-dasharray="5 4"/>')
+    out.append(f'<polygon points="{x_n:.2f},{y_mid:.2f} {x_n-12:.2f},{y_mid-7:.2f} {x_n-12:.2f},{y_mid+7:.2f}" fill="#7c3aed"/>')
+    out.append(f'<text x="{x_n+12:.2f}" y="{y_mid+20:.2f}" text-anchor="start" class="t" style="fill:#7c3aed">NEd (ação) = {_fmt_pt2(NEd)} kN</text>')
+    out.append('<text x="30" y="28" class="b">Equilíbrio das forças internas</text>')
+    rodape = (f'Residual axial = {_fmt_pt2(ver["residual_N_kN"])} kN; MRd = {_fmt_pt2(ver["M_Rd_kNm"])} kNm.'
+              if arm else
+              f'Dimensionamento: residual axial = {_fmt_pt2(ver["residual_N_kN"])} kN; sem MRd da secção fornecida.')
+    out.append(f'<text x="30" y="413" class="s">NEd é uma ação exterior, em oposição às resultantes internas comprimidas.</text>')
+    out.append(f'<text x="30" y="436" class="s">{rodape}</text>')
+    out.append('</svg>')
+    return ''.join(out)
 
 
 def gerar_graficos_materiais_svg(f_ck, f_cd, f_yd, E_s, epsilon_c,
-                                 epsilon_st=0.0, epsilon_sc=None, marcadores_aco=None):
+                                 epsilon_st=0.0, epsilon_sc=None, marcadores_aco=None,
+                                 casas_apresentacao=3, casas_epsilon=None,
+                                 estado_teorico=False):
     """Estado resistente final, não estado de serviço sob MEd.
 
-    A curva parábola-retângulo é apenas uma referência para fck <= 50 MPa.
+    A curva bilinear de referência é apresentada para fck <= 50 MPa.
     O equilíbrio resistente continua a usar o bloco retangular equivalente.
     Não se apresenta extrapolação para fck > 50 MPa, porque essas classes
     estão fora do âmbito do modelo implementado nesta versão.
     """
     from html import escape
+
+    def fmt_apresentacao(valor):
+        numero = float(valor)
+        return f"{numero:.{int(casas_apresentacao)}f}".replace(".", ",")
+
+    def fmt_epsilon(valor):
+        casas = casas_apresentacao if casas_epsilon is None else casas_epsilon
+        numero = float(valor)
+        return f"{numero:.{int(casas)}f}".replace(".", ",")
 
     out = ['<svg xmlns="http://www.w3.org/2000/svg" width="100%" '
            'viewBox="0 0 760 390" role="img" '
@@ -894,32 +1315,26 @@ def gerar_graficos_materiais_svg(f_ck, f_cd, f_yd, E_s, epsilon_c,
             px, py = xy(e, s)
             line(ox, py, px, py, color, True)
             line(px, oy, px, py, color, True)
-            # Hollow compression marker remains distinguishable if points overlap.
+            # O marcador da armadura comprimida mantém-se distinguível quando os pontos coincidem.
             radius = 7 if i else 4
             fill = 'none' if i else color
             out.append(f'<circle cx="{px}" cy="{py}" r="{radius}" '
                        f'fill="{fill}" stroke="{color}" stroke-width="2"/>')
             text(left, 296 + i * 23,
-                 f'{label}: {e * 1000:.3f} ‰; {s:.2f} MPa', 12, color)
+                 f'{label}: {fmt_epsilon(e * 1000.0)} ‰; {fmt_apresentacao(s)} MPa', 12, color)
 
     if f_ck <= 50:
-        eps_c2 = EPSILON_C2
-        concrete = [(eps_c2 * i / 40,
-                     f_cd * (1 - (1 - i / 40) ** 2)) for i in range(41)]
-        concrete.append((EPSILON_CU2, f_cd))
-        if epsilon_c <= eps_c2:
-            razao = max(0.0, min(1.0, epsilon_c / eps_c2))
-            sigma_c_ref = f_cd * (1.0 - (1.0 - razao) ** 2)
-        else:
-            sigma_c_ref = f_cd
-        panel(18, 'Betão — referência teórica', 0.0042, f_cd * 1.2,
+        eps_c3 = PILAR_EPSILON_C3
+        concrete = [(0.0, 0.0), (eps_c3, f_cd), (PILAR_EPSILON_CU3, f_cd)]
+        sigma_c_ref = f_cd * min(1.0, max(0.0, epsilon_c / eps_c3))
+        panel(18, 'Betão — modelo bilinear de referência', 0.0042, f_cd * 1.2,
               concrete, [(epsilon_c, sigma_c_ref, 'Fibra superior', '#0f766e')],
-              [(eps_c2, 'c2', '2,0'), (EPSILON_CU2, 'cu2', '3,5')])
+              [(eps_c3, 'c3', fmt_apresentacao(eps_c3 * 1000.0)), (PILAR_EPSILON_CU3, 'cu3', fmt_apresentacao(PILAR_EPSILON_CU3 * 1000.0))])
     else:
         text(18, 27, 'Betão — referência indisponível', 16)
         text(18, 110, 'fck > 50 MPa: rever os parâmetros do modelo.')
         text(18, 135, 'Não se apresenta uma curva extrapolada.')
-        text(18, 296, f'Extensão usada no cálculo: {epsilon_c*1000:.3f} ‰', 12)
+        text(18, 296, f'Extensão usada no cálculo: {fmt_epsilon(epsilon_c*1000.0)} ‰', 12)
 
     eps_yd = f_yd / E_s
 
@@ -935,7 +1350,8 @@ def gerar_graficos_materiais_svg(f_ck, f_cd, f_yd, E_s, epsilon_c,
             markers.append((e, min(E_s * e, f_yd), label, color))
         max_eps_aco = max((m[0] for m in markers), default=0.0)
     else:
-        # Compatibilidade com chamadas anteriores.
+        # Quando não são fornecidos marcadores explícitos, são usados os estados
+        # de deformação das duas armaduras resistentes.
         markers = [(epsilon_st, min(E_s * epsilon_st, f_yd),
                     'Tração (ponto cheio)', '#2563eb')]
         if epsilon_sc is not None:
@@ -946,727 +1362,123 @@ def gerar_graficos_materiais_svg(f_ck, f_cd, f_yd, E_s, epsilon_c,
     end = 1.2 * max(max_eps_aco, eps_yd)
     panel(398, 'Aço — modelo do cálculo', end, f_yd * 1.2,
           [(0, 0), (eps_yd, f_yd), (end, f_yd)], markers,
-          [(eps_yd, 'yd', f'{eps_yd * 1000:.3f}'.replace('.', ','))])
-    text(18, 352, 'Estado resistente em MRd; valores em módulo. Não representa o estado sob MEd.', 12)
-    text(18, 372, 'Betão: curva de referência; equilíbrio pelo bloco retangular equivalente. Aço: patamar sem limite εud definido.', 12)
+          [(eps_yd, 'yd', fmt_epsilon(eps_yd * 1000.0))])
+    text(18, 352, ('Dimensionamento — áreas de armadura requeridas.' if estado_teorico else 'Estado resistente em MRd; valores em módulo. Não representa o estado sob MEd.'), 12)
+    text(18, 372, 'Betão: modelo bilinear (εc3/εcu3); equilíbrio pelo bloco retangular equivalente. Aço: lei elasto-plástica.', 12)
     out.append('</svg>')
     return ''.join(out)
 
-def gerar_diagrama_extensoes_pilar_svg(h_mm, sec, f_yd, modo_rotura):
-    """Gera o diagrama linear de extensões do estado resistente final do pilar.
 
-    Convenção gráfica:
-      - compressão à esquerda do eixo ε = 0;
-      - tração à direita;
-      - εc,max = 3,5 ‰ para x <= h; para x > h, valor ajustado pelo ponto de charneira;
-      - extensões reais dos grupos de varões posicionadas ao longo da altura.
-    """
-    h_mm = float(h_mm)
-    x_mm = float(sec.get("x_mm", 0.0))
-    estados = sec.get("estados_barras", [])
-    if h_mm <= 0 or x_mm <= 0 or not estados:
-        return ""
-
-    eps_yd = float(f_yd) / E_S_MPA
-    eps_top = float(sec.get("epsilon_c_top", _epsilon_c_max_pilar(x_mm, h_mm)[0]))
-    eps_bottom = float(sec.get("epsilon_c_bottom", eps_top * (1.0 - h_mm / x_mm)))
-
-    # Agrupar varões que ocupam a mesma cota e apresentam a mesma extensão.
-    grupos = {}
-    for e in estados:
-        key = (round(float(e["y_mm"]), 6), round(float(e["epsilon_s"]), 12))
-        g = grupos.setdefault(key, {"y_mm": float(e["y_mm"]), "epsilon_s": float(e["epsilon_s"]), "barras": []})
-        g["barras"].append(float(e["phi_mm"]))
-    grupos = [grupos[k] for k in sorted(grupos)]
-
-    all_eps = [eps_top, eps_bottom, eps_yd, -eps_yd]
-    all_eps.extend(float(g["epsilon_s"]) for g in grupos)
-    eps_max = max(abs(v) for v in all_eps) if all_eps else eps_top
-    eps_max = max(eps_max, 1e-9)
-
-    width, height = 820, 450
-    top, bottom = 62, 365
-    sec_x = 155
-    axis_x = 420
-    label_x = 575
-    geom_h = bottom - top
-    scale = 165.0 / eps_max
-
-    def y_plot(y_mm):
-        return top + geom_h * (float(y_mm) / h_mm)
-
-    def x_plot(eps):
-        # epsilon positivo = compressão -> esquerda; negativo = tração -> direita.
-        return axis_x - float(eps) * scale
-
-    def esc(txt):
-        return (str(txt).replace('&', '&amp;').replace('<', '&lt;').replace('>', '&gt;'))
-
-    out = [f'<svg width="100%" viewBox="0 0 {width} {height}" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Diagrama de extensões do pilar">']
-    out.append('<rect width="820" height="450" fill="white"/>')
-    out.append('<style>.t{font-family:Arial,sans-serif;font-size:14px;fill:#222}.s{font-family:Arial,sans-serif;font-size:12px;fill:#555}.b{font-family:Arial,sans-serif;font-size:14px;font-weight:700;fill:#222}</style>')
-
-    # Secção esquemática.
-    out.append(f'<rect x="{sec_x-36}" y="{top}" width="72" height="{geom_h}" fill="#efefef" stroke="#555" stroke-width="2"/>')
-    if x_mm < h_mm:
-        yn = y_plot(x_mm)
-        out.append(f'<line x1="{sec_x-46}" y1="{yn}" x2="{sec_x+46}" y2="{yn}" stroke="#777" stroke-dasharray="5,4"/>')
-        out.append(f'<text x="{sec_x+55}" y="{yn+5}" class="s">eixo neutro, x = {x_mm:.1f} mm</text>')
-    else:
-        out.append(f'<text x="{sec_x-45}" y="{bottom+24}" class="s">eixo neutro exterior, x = {x_mm:.1f} mm</text>')
-    out.append(f'<text x="{sec_x-48}" y="{top-15}" class="s">fibra comprimida</text>')
-    out.append(f'<text x="{sec_x-36}" y="{bottom+45}" class="s">h = {h_mm:.1f} mm</text>')
-
-    # Eixo de deformações e orientação.
-    out.append(f'<line x1="{axis_x}" y1="{top-20}" x2="{axis_x}" y2="{bottom+20}" stroke="#444" stroke-width="1.5"/>')
-    out.append(f'<text x="{axis_x-26}" y="{top-29}" class="s">ε = 0</text>')
-    out.append(f'<text x="{axis_x-156}" y="{bottom+42}" class="s">compressão ←</text>')
-    out.append(f'<text x="{axis_x+46}" y="{bottom+42}" class="s">→ tração</text>')
-
-    # Limites ± epsilon_yd.
-    xcyd = x_plot(eps_yd)
-    xtyd = x_plot(-eps_yd)
-    for xx in (xcyd, xtyd):
-        out.append(f'<line x1="{xx}" y1="{top+5}" x2="{xx}" y2="{bottom}" stroke="#94a3b8" stroke-dasharray="4,4"/>')
-    out.append(f'<text x="{xcyd-8}" y="{top+18}" text-anchor="end" class="s">+εyd</text>')
-    out.append(f'<text x="{xtyd+8}" y="{top+18}" class="s">−εyd</text>')
-
-    # Distribuição linear de deformações do betão.
-    xtop = x_plot(eps_top)
-    xbot = x_plot(eps_bottom)
-    out.append(f'<line x1="{xtop}" y1="{top}" x2="{xbot}" y2="{bottom}" stroke="#111" stroke-width="3"/>')
-    out.append(f'<circle cx="{xtop}" cy="{top}" r="4" fill="#111"/>')
-    out.append(f'<circle cx="{xbot}" cy="{bottom}" r="4" fill="#111"/>')
-    if x_mm < h_mm:
-        yn = y_plot(x_mm)
-        out.append(f'<circle cx="{axis_x}" cy="{yn}" r="4" fill="#111"/>')
-
-    # Grupos de armadura.
-    label_y = top + 95
-    for idx, g in enumerate(grupos, 1):
-        yy = y_plot(g["y_mm"])
-        eps = g["epsilon_s"]
-        xx = x_plot(eps)
-        cor = '#c2410c' if eps > 1e-12 else ('#2563eb' if eps < -1e-12 else '#64748b')
-        out.append(f'<circle cx="{xx}" cy="{yy}" r="5" fill="{cor}" stroke="white" stroke-width="1.5"/>')
-        out.append(f'<line x1="{axis_x}" y1="{yy}" x2="{xx}" y2="{yy}" stroke="{cor}" stroke-dasharray="3,3"/>')
-        n = len(g["barras"])
-        phis = sorted(set(g["barras"]))
-        if len(phis) == 1:
-            barras_txt = f'{n}Ø{phis[0]:g}'
-        else:
-            barras_txt = f'{n} varões'
-        sinal = 'C' if eps > 1e-12 else ('T' if eps < -1e-12 else '0')
-        out.append(f'<text x="{label_x}" y="{label_y + (idx-1)*27}" class="s">{esc(barras_txt)} a y={g["y_mm"]:.1f} mm: εs={eps*1000.0:.3f} ‰ ({sinal})</text>')
-
-    out.append(f'<text x="{label_x}" y="{top+8}" class="t">εcu2 = {EPSILON_CU2*1000.0:.3f} ‰</text>')
-    out.append(f'<text x="{label_x}" y="{top+35}" class="t">εyd = {eps_yd*1000.0:.3f} ‰</text>')
-    out.append(f'<text x="{label_x}" y="{top+62}" class="t">x = {x_mm:.2f} mm</text>')
-    out.append('</svg>')
-    return ''.join(out)
-
-def dimensionar_pilar(
-    b_mm,
-    h_mm,
-    l_m,
-    cond_ligacao,
-    f_ck,
-    f_yk,
-    N_Ed_kN,
-    M_Ed_kNm,
-    c_nom_mm,
-    usar_l0_manual=False,
-    l0_manual_m=None,
-    considerar_fluencia=False,
-    phi_ef=None,
-    usar_momentos_extremidade=False,
-    M_01_kNm=None,
-    M_02_kNm=None,
-):
-    """
-    Dimensionamento de pilar retangular em flexão composta reta.
-
-    Por defeito, a interface mantém o modo simples com um único momento de
-    1.ª ordem. Nesse modo preserva-se M01 = M02 = M0Ed, r_m = 1 e C = 0,70.
-
-    Opcionalmente podem ser introduzidos os momentos de extremidade M01 e M02
-    com sinal. Nesse modo, a aplicação preserva a relação de curvatura, calcula
-    r_m = M01/M02 e C = 1,7-r_m, e usa o momento equivalente M0e e a expressão
-    de combinação com M2 para pilares esbeltos.
-
-    A imperfeição geométrica e_i = l0/400 e a excentricidade mínima
-    e_0 = max(h/30, 20 mm) são verificadas sem duplicar M_i.
-
-    O comprimento efetivo pode ser obtido por um fator idealizado associado
-    às condições de ligação ou introduzido diretamente pelo utilizador.
-    A fluência é opcional: quando desativada, phi_ef = 0 e K_phi = 1.
-    """
-    l0_m, beta_l0, descricao_l0 = _resolver_comprimento_efetivo(
-        l_m=l_m,
-        cond_ligacao=cond_ligacao,
-        usar_l0_manual=usar_l0_manual,
-        l0_manual_m=l0_manual_m,
-    )
-    phi_ef_usado = _resolver_fluencia(
-        considerar_fluencia=considerar_fluencia,
-        phi_ef=phi_ef,
-    )
-
-    usar_momentos_extremidade = bool(usar_momentos_extremidade)
-    M_Ed_validacao = 0.0 if usar_momentos_extremidade else M_Ed_kNm
-    _validar_entradas(
-        b_mm, h_mm, l0_m, f_ck, f_yk,
-        N_Ed_kN, M_Ed_validacao, c_nom_mm,
-    )
-
-    if usar_momentos_extremidade:
-        if M_01_kNm is None or M_02_kNm is None:
-            raise ValueError(
-                "Indique M_01 e M_02 quando a opção de momentos distintos nas extremidades está ativa."
-            )
-        M_01_kNm = float(M_01_kNm)
-        M_02_kNm = float(M_02_kNm)
-        if not (math.isfinite(M_01_kNm) and math.isfinite(M_02_kNm)):
-            raise ValueError("M_01 e M_02 devem ser valores finitos.")
-
-    b_mm = float(b_mm)
-    h_mm = float(h_mm)
-    l_m = None if usar_l0_manual else float(l_m)
-    l0_m = float(l0_m)
-    f_ck = float(f_ck)
-    f_yk = float(f_yk)
-    N_Ed_kN = float(N_Ed_kN)
-    M_Ed_kNm = 0.0 if usar_momentos_extremidade else float(M_Ed_kNm)
-    c_nom_mm = float(c_nom_mm)
-
-    f_cd, f_yd, Ac, i_mm, lamb, N_Ed_N, n = _propriedades_basicas(
-        b_mm, h_mm, l0_m, f_ck, f_yk, N_Ed_kN
-    )
-
-    imperfeicao = _calcular_imperfeicao_geometrica(
-        l0_m=l0_m,
-        h_mm=h_mm,
-        N_Ed_kN=N_Ed_kN,
-        M_Ed_kNm=M_Ed_kNm,
-    )
-
-    if usar_momentos_extremidade:
-        momentos = _preparar_momentos_extremidade(
-            M_01_kNm=M_01_kNm,
-            M_02_kNm=M_02_kNm,
-            M_i_kNm=imperfeicao["M_i_kNm"],
-            M_min_kNm=imperfeicao["M_min_kNm"],
-        )
-        M0_Ed_kNm = momentos["M0_Ed_kNm"]
-        C_usado = momentos["C"]
-        M01_usado = momentos["M01_kNm"]
-        M02_usado = momentos["M02_kNm"]
-    else:
-        M0_Ed_kNm = imperfeicao["M0_Ed_kNm"]
-        C_usado = C_ESBELTEZA
-        M01_usado = M0_Ed_kNm
-        M02_usado = M0_Ed_kNm
-        momentos = {
-            "M_01_entrada_kNm": M_Ed_kNm,
-            "M_02_entrada_kNm": M_Ed_kNm,
-            "M01_kNm": M01_usado,
-            "M02_kNm": M02_usado,
-            "r_m": 1.0,
-            "C": C_usado,
-            "M0e_kNm": M0_Ed_kNm,
-            "M0_Ed_kNm": M0_Ed_kNm,
-            "dupla_curvatura": False,
-        }
-
-    Asmin1, Asmin2, Asmin, Asmax = _limites_armadura(Ac, N_Ed_N, f_yd)
-
-    if Asmin > Asmax:
-        raise ValueError(
-            "A armadura mínima ultrapassa 4% da área da secção. "
-            "Recomenda-se aumentar a secção."
-        )
-
-    candidatas = armadura_service.gerar_combinacoes_pilar(
-        b_mm=b_mm,
-        h_mm=h_mm,
-        c_nom_mm=c_nom_mm,
-        phi_estribo_mm=PHI_ESTRIBO_MM,
-        dg_mm=DG_MM,
-    )
-    candidatas = [
-        c for c in candidatas
-        if c["area_total_cm2"] * 100.0 + 1e-9 >= Asmin
-        and c["area_total_cm2"] * 100.0 <= Asmax + 1e-9
-    ]
-    if not candidatas:
-        raise ValueError(
-            "Não existem combinações de armadura compatíveis com a geometria "
-            "e os limites adotados."
-        )
-
-    validas = []
-    for c in candidatas:
-        r = _avaliar_candidata(
-            c, b_mm, h_mm, l0_m, f_ck, f_cd, f_yd, Ac, n, lamb,
-            N_Ed_N, M0_Ed_kNm, phi_ef_usado,
-            C_esbelteza=C_usado,
-            usar_momentos_extremidade=usar_momentos_extremidade,
-            M01_kNm=M01_usado,
-            M02_kNm=M02_usado,
-            M_min_kNm=imperfeicao["M_min_kNm"],
-        )
-        if r is not None:
-            validas.append(r)
-
-    if not validas:
-        raise ValueError(
-            "Não foi encontrada uma combinação que satisfaça simultaneamente "
-            "a estabilidade, o equilíbrio N-M, os limites de armadura e a geometria. "
-            "Recomenda-se redimensionar a secção."
-        )
-
-    validas.sort(key=_criterio)
-    melhor = validas[0]
-    unicas = [s for s in validas if s["n_diametros"] == 1]
-    mistas = [s for s in validas if s["n_diametros"] > 1]
-    melhor_unica = min(unicas, key=_criterio) if unicas else None
-    melhor_mista = min(mistas, key=_criterio) if mistas else None
-
-    est = melhor["estabilidade"]
-    sec = melhor["estado_secao"]
-
-    modo_rotura = _classificar_modo_rotura_pilar(sec, h_mm, f_yd)
-    epsilon_yd_final = f_yd / E_S_MPA
-
-    # Gráfico único apresentado ao utilizador: estado limite resistente dos materiais.
-    # As extensões do aço correspondem ao estado resistente final da secção adotada.
-    eps_assinadas = [
-        float(e["epsilon_s"])
-        for e in sec.get("estados_barras", [])
-    ]
-    eps_tensao = [-e for e in eps_assinadas if e < -1e-12]
-    eps_compressao = [e for e in eps_assinadas if e > 1e-12]
-
-    marcadores_aco = []
-    if eps_tensao and eps_compressao:
-        # Flexão composta com armadura em ambos os regimes.
-        marcadores_aco = [
-            {
-                "epsilon": max(eps_tensao),
-                "label": "Tração (ponto cheio)",
-                "color": "#2563eb",
-            },
-            {
-                "epsilon": max(eps_compressao),
-                "label": "Compressão (círculo)",
-                "color": "#c2410c",
-            },
-        ]
-    elif eps_compressao:
-        # Secção integralmente comprimida: não chamar "tração" ao grupo
-        # de menor deformação. Mostrar os dois extremos de compressão.
-        eps_min = min(eps_compressao)
-        eps_max = max(eps_compressao)
-        if abs(eps_max - eps_min) <= 1e-12:
-            marcadores_aco = [{
-                "epsilon": eps_max,
-                "label": "Aço comprimido",
-                "color": "#c2410c",
-            }]
-        else:
-            marcadores_aco = [
-                {
-                    "epsilon": eps_min,
-                    "label": "Aço menos comprimido (ponto cheio)",
-                    "color": "#2563eb",
-                },
-                {
-                    "epsilon": eps_max,
-                    "label": "Aço mais comprimido (círculo)",
-                    "color": "#c2410c",
-                },
-            ]
-    elif eps_tensao:
-        # Caso limite pouco usual: todos os grupos em tração.
-        eps_min = min(eps_tensao)
-        eps_max = max(eps_tensao)
-        if abs(eps_max - eps_min) <= 1e-12:
-            marcadores_aco = [{
-                "epsilon": eps_max,
-                "label": "Aço tracionado",
-                "color": "#2563eb",
-            }]
-        else:
-            marcadores_aco = [
-                {
-                    "epsilon": eps_min,
-                    "label": "Aço menos tracionado (ponto cheio)",
-                    "color": "#2563eb",
-                },
-                {
-                    "epsilon": eps_max,
-                    "label": "Aço mais tracionado (círculo)",
-                    "color": "#c2410c",
-                },
-            ]
-    else:
-        marcadores_aco = [{
-            "epsilon": 0.0,
-            "label": "Aço sem extensão longitudinal",
+def gerar_graficos_materiais_pilar_svg(resultado_pilar):
+    """Reutiliza os modelos constitutivos existentes com marcadores do estado final."""
+    _entrada, _arm, ver = _resultado_pilar_pronto_para_graficos(resultado_pilar)
+    materiais = resultado_pilar["materiais"]
+    arm = resultado_pilar.get("armaduras")
+    area_superior = (float(arm["Asc_prov_cm2"]) if arm
+                     else float(resultado_pilar["solucao_teorica"]["Asc_req_cm2"]))
+    marcadores = [
+        {
+            "epsilon": abs(float(ver["epsilon_st"])),
+            "label": "Face inferior (oposta)",
             "color": "#2563eb",
-        }]
-
-    graficos_materiais_svg = gerar_graficos_materiais_svg(
-        f_ck=f_ck,
-        f_cd=f_cd,
-        f_yd=f_yd,
-        E_s=E_S_MPA,
-        epsilon_c=float(sec.get("epsilon_c_top", EPSILON_CU2)),
-        marcadores_aco=marcadores_aco,
+        },
+    ]
+    if area_superior > 1e-10:
+        marcadores.append({
+            "epsilon": abs(float(ver["epsilon_sc"])),
+            "label": "Face superior (comprimida)",
+            "color": "#d97706",
+        })
+    return gerar_graficos_materiais_svg(
+        f_ck=float(resultado_pilar["entrada"]["f_ck_MPa"]),
+        f_cd=float(materiais["f_cd_MPa"]),
+        f_yd=float(materiais["f_yd_MPa"]),
+        E_s=PILAR_E_S_MPA,
+        epsilon_c=PILAR_EPSILON_CU3,
+        marcadores_aco=marcadores,
+        casas_apresentacao=2,
+        casas_epsilon=4,
+        estado_teorico=("verificacao_resistente" not in resultado_pilar),
     )
 
-    passos = []
 
-    # 1. Comprimento efetivo
-    if usar_l0_manual:
-        formula_l0 = r"l_0=l_{0,manual}"
-        calculo_l0 = _html_substituicao(
-            f"Comprimento efetivo introduzido manualmente: l₀ = {l0_m:.3f} m",
-        )
-    else:
-        formula_l0 = r"l_0=\beta\,l"
-        calculo_l0 = _html_substituicao(
-            f"Condição de ligação = {descricao_l0}",
-            f"β = {beta_l0:.2f}",
-            f"l₀ = β × l = {beta_l0:.2f} × {l_m:.3f} = {l0_m:.3f} m",
-        )
-
-    passos.append(_passo(
-        "1. Comprimento efetivo de encurvadura",
-        formula_l0,
-        calculo_l0,
-    ))
-
-    # 2. Materiais
-    passos.append(_passo(
-        "2. Resistências de cálculo dos materiais",
-        r"f_{cd}=\frac{\alpha_{cc}f_{ck}}{\gamma_c}\ ;\ f_{yd}=\frac{f_{yk}}{\gamma_s}",
-        _html_substituicao(
-            f"f_cd = (α_cc × f_ck) / γ_c = ({ALPHA_CC:.2f} × {f_ck:.2f}) / {GAMMA_C:.2f} = {f_cd:.2f} MPa",
-            f"f_yd = f_yk / γ_s = {f_yk:.2f} / {GAMMA_S:.2f} = {f_yd:.2f} MPa",
-        )
-    ))
-
-    # 3. Geometria e esbelteza
-    passos.append(_passo(
-        "3. Área da secção, raio de giração e esbelteza",
-        r"A_c=bh\ ;\ i=\frac{h}{\sqrt{12}}\ ;\ \lambda=\frac{l_0}{i}",
-        _html_substituicao(
-            f"A_c = b × h = {b_mm:.2f} × {h_mm:.2f} = {Ac:.2f} mm²",
-            f"i = h / √12 = {h_mm:.2f} / √12 = {i_mm:.2f} mm",
-            f"λ = l₀ / i = {l0_m*1000.0:.2f} / {i_mm:.2f} = {lamb:.2f}",
-        )
-    ))
-
-    # 4 e 5. Momentos de primeira ordem e hipóteses de estabilidade
-    fluencia_linha = (
-        f"φ_ef = {phi_ef_usado:.3f} (fluência considerada)"
-        if considerar_fluencia
-        else "φ_ef = 0,000 e K_φ = 1,000 (fluência não considerada)"
-    )
-
-    if usar_momentos_extremidade:
-        passos.append(_passo(
-            "4. Momentos de extremidade, imperfeição geométrica e excentricidade mínima",
-            (
-                r"e_i=\frac{l_0}{400}\ ;\ M_i=N_{Ed}e_i\ ;\ "
-                r"M_{01}=M_{01,an}+M_i\ ;\ M_{02}=M_{02,an}+M_i\ ;\ "
-                r"e_0=\max\left(\frac{h}{30}\ ;\ 20\right)\ ;\ "
-                r"M_{min}=N_{Ed}e_0"
-            ),
-            _html_substituicao(
-                f"Momentos da análise introduzidos: M_01 = {momentos['M_01_entrada_kNm']:.2f} kNm ; M_02 = {momentos['M_02_entrada_kNm']:.2f} kNm",
-                f"Orientação adotada: |M_02,an| ≥ |M_01,an|, com M_01,an = {momentos['M01_analise_kNm']:.2f} kNm e M_02,an = {momentos['M02_analise_kNm']:.2f} kNm",
-                f"e_i = l₀/400 = {l0_m*1000.0:.2f} / 400 = {imperfeicao['e_i_mm']:.2f} mm",
-                f"M_i = N_Ed × e_i = {N_Ed_kN:.2f} × {imperfeicao['e_i_mm']/1000.0:.5f} = {imperfeicao['M_i_kNm']:.2f} kNm",
-                f"M_01 = M_01,an + M_i = {momentos['M01_analise_kNm']:.2f} + {imperfeicao['M_i_kNm']:.2f} = {momentos['M01_kNm']:.2f} kNm",
-                f"M_02 = M_02,an + M_i = {momentos['M02_analise_kNm']:.2f} + {imperfeicao['M_i_kNm']:.2f} = {momentos['M02_kNm']:.2f} kNm",
-                f"h/30 = {h_mm:.2f} / 30 = {imperfeicao['e_h_mm']:.2f} mm",
-                f"e_0 = max(h/30 ; 20,00) = max({imperfeicao['e_h_mm']:.2f} ; 20,00) = {imperfeicao['e0_mm']:.2f} mm",
-                f"M_min = N_Ed × e_0 = {N_Ed_kN:.2f} × {imperfeicao['e0_mm']/1000.0:.5f} = {imperfeicao['M_min_kNm']:.2f} kNm",
-            )
-        ))
-
-        passos.append(_passo(
-            "5. Distribuição dos momentos e parâmetro C",
-            (
-                r"r_m=\frac{M_{01,an}}{M_{02,an}}\ ;\ C=1.7-r_m\ ;\ "
-                r"M_{0e}=\max(0.6M_{02}+0.4M_{01}\ ;\ 0.4M_{02})"
-            ),
-            _html_substituicao(
-                f"r_m = M_01,an / M_02,an = {momentos['M01_analise_kNm']:.2f} / {momentos['M02_analise_kNm']:.2f} = {momentos['r_m']:.4f}",
-                f"C = 1,7 - r_m = 1,7 - ({momentos['r_m']:.4f}) = {momentos['C']:.4f}",
-                f"M_0e = max(0,6 × {momentos['M02_kNm']:.2f} + 0,4 × ({momentos['M01_kNm']:.2f}) ; 0,4 × {momentos['M02_kNm']:.2f}) = {momentos['M0e_kNm']:.2f} kNm",
-                fluencia_linha,
-            )
-        ))
-    else:
-        passos.append(_passo(
-            "4. Imperfeição geométrica, excentricidade mínima e momento de primeira ordem adotado",
-            r"e_i=\frac{l_0}{400}\ ;\ M_i=N_{Ed}e_i\ ;\ M_1=M_{Ed}+M_i\ ;\ e_0=\max\left(\frac{h}{30}\ ;\ 20\right)\ ;\ M_{min}=N_{Ed}e_0\ ;\ M_{0Ed}=\max(M_1,M_{min})",
-            _html_substituicao(
-                f"e_i = l₀/400 = {l0_m*1000.0:.2f} / 400 = {imperfeicao['e_i_mm']:.2f} mm",
-                f"M_i = N_Ed × e_i = {N_Ed_kN:.2f} × {imperfeicao['e_i_mm']/1000.0:.5f} = {imperfeicao['M_i_kNm']:.2f} kNm",
-                f"M_1 = M_Ed + M_i = {M_Ed_kNm:.2f} + {imperfeicao['M_i_kNm']:.2f} = {imperfeicao['M1_Ed_kNm']:.2f} kNm",
-                f"h/30 = {h_mm:.2f} / 30 = {imperfeicao['e_h_mm']:.2f} mm",
-                f"e_0 = max(h/30 ; 20,00) = max({imperfeicao['e_h_mm']:.2f} ; 20,00) = {imperfeicao['e0_mm']:.2f} mm",
-                f"M_min = N_Ed × e_0 = {N_Ed_kN:.2f} × {imperfeicao['e0_mm']/1000.0:.5f} = {imperfeicao['M_min_kNm']:.2f} kNm",
-                f"M_0Ed = max(M_1 ; M_min) = max({imperfeicao['M1_Ed_kNm']:.2f} ; {imperfeicao['M_min_kNm']:.2f}) = {M0_Ed_kNm:.2f} kNm",
-            )
-        ))
-
-        passos.append(_passo(
-            "5. Hipóteses da análise de estabilidade",
-            r"M_{01}=M_{02}=M_{0Ed}\ ;\ r_m=\frac{M_{01}}{M_{02}}\ ;\ C=1.7-r_m",
-            _html_substituicao(
-                f"M_01 = M_02 = M_0Ed = {M0_Ed_kNm:.2f} kNm",
-                f"r_m = M_01 / M_02 = {M0_Ed_kNm:.2f} / {M0_Ed_kNm:.2f} = 1,000",
-                f"C = 1,7 - r_m = 1,7 - 1,000 = {C_ESBELTEZA:.2f}",
-                fluencia_linha,
-            )
-        ))
-
-    # 6. Limites de armadura
-    passos.append(_passo(
-        "6. Limites da armadura longitudinal",
-        r"A_{s,min}=\max\left(0.10\frac{N_{Ed}}{f_{yd}}\ ;\ 0.002A_c\right)\ ;\ A_{s,max}=0.04A_c",
-        _html_substituicao(
-            f"A_s,min,1 = 0,10 × N_Ed / f_yd = 0,10 × {N_Ed_N:.2f} / {f_yd:.2f} = {Asmin1:.2f} mm²",
-            f"A_s,min,2 = 0,002 × A_c = 0,002 × {Ac:.2f} = {Asmin2:.2f} mm²",
-            f"A_s,min = max({Asmin1:.2f} ; {Asmin2:.2f}) = {Asmin:.2f} mm² = {Asmin/100.0:.2f} cm²",
-            f"A_s,max = 0,04 × A_c = 0,04 × {Ac:.2f} = {Asmax:.2f} mm² = {Asmax/100.0:.2f} cm²",
-        )
-    ))
-
-    # 7. Esbelteza limite da solução selecionada
-    passos.append(_passo(
-        "7. Esbelteza limite da solução selecionada",
-        r"n=\frac{N_{Ed}}{A_cf_{cd}}\ ;\ A=\frac{1}{1+0.2\phi_{ef}}\ ;\ \omega=\frac{A_sf_{yd}}{A_cf_{cd}}\ ;\ B=\sqrt{1+2\omega}\ ;\ \lambda_{lim}=\frac{20ABC}{\sqrt{n}}",
-        _html_substituicao(
-            f"n = N_Ed / (A_c × f_cd) = {N_Ed_N:.2f} / ({Ac:.2f} × {f_cd:.2f}) = {n:.4f}",
-            f"A = 1 / (1 + 0,2φ_ef) = 1 / (1 + 0,2 × {phi_ef_usado:.3f}) = {est['A']:.4f}",
-            f"A_s = {melhor['area_total_cm2']*100.0:.2f} mm²",
-            f"ω = A_s f_yd / (A_c f_cd) = {melhor['area_total_cm2']*100.0:.2f} × {f_yd:.2f} / ({Ac:.2f} × {f_cd:.2f}) = {est['omega']:.4f}",
-            f"B = √(1 + 2ω) = √(1 + 2 × {est['omega']:.4f}) = {est['B']:.4f}",
-            f"C = {est['C']:.2f}",
-            f"λ_lim = 20ABC / √n = 20 × {est['A']:.4f} × {est['B']:.4f} × {est['C']:.2f} / √{n:.4f} = {est['lambda_lim']:.2f}",
-        )
-    ))
-
-    # 8. Classificação
-    if est["esbelto"]:
-        passos.append(_passo(
-            "8. Classificação do pilar",
-            r"\lambda>\lambda_{lim}\ ;\ M_2=N_{Ed}e_2",
-            _html_substituicao(
-                f"λ = {lamb:.2f}",
-                f"λ_lim = {est['lambda_lim']:.2f}",
-                f"{lamb:.2f} > {est['lambda_lim']:.2f} ⇒ pilar esbelto",
-            )
-        ))
-
-        # 9. Curvatura nominal e segunda ordem
-        eps_yd = f_yd / E_S_MPA
-        passos.append(_passo(
-            "9. Curvatura nominal e efeitos de segunda ordem",
-            r"n_u=1+\omega\ ;\ K_r=\frac{n_u-n}{n_u-n_{bal}}\leq1\ ;\ \beta=0.35+\frac{f_{ck}}{200}-\frac{\lambda}{150}\ ;\ K_\phi=\max\left[1,1+\beta\phi_{ef}\right]\ ;\ \frac{1}{r_0}=\frac{\epsilon_{yd}}{0.45d}\ ;\ \frac{1}{r}=K_rK_\phi\frac{1}{r_0}\ ;\ e_2=\frac{(1/r)l_0^2}{10}\ ;\ M_2=N_{Ed}e_2",
-            _html_substituicao(
-                f"n_u = 1 + ω = 1 + {est['omega']:.4f} = {est['n_u']:.4f}",
-                f"K_r = (n_u - n) / (n_u - n_bal) = ({est['n_u']:.4f} - {n:.4f}) / ({est['n_u']:.4f} - {N_BAL:.2f}) = {est['K_r']:.4f}",
-                f"β = 0,35 + f_ck/200 - λ/150 = 0,35 + {f_ck:.2f}/200 - {lamb:.2f}/150 = {est['beta_phi']:.4f}",
-                f"K_φ = max[1 ; 1 + βφ_ef] = max[1 ; 1 + {est['beta_phi']:.4f} × {phi_ef_usado:.3f}] = {est['K_phi']:.4f}",
-                f"ε_yd = f_yd/E_s = {f_yd:.2f}/{E_S_MPA:.0f} = {eps_yd:.8f}",
-                f"d = h - a = {h_mm:.2f} - {h_mm-melhor['d_mm']:.2f} = {melhor['d_mm']:.2f} mm",
-                f"1/r₀ = ε_yd/(0,45d) = {eps_yd:.8f}/(0,45 × {melhor['d_mm']:.2f}) = {est['inv_r0_mm']:.8e} mm⁻¹",
-                f"1/r = K_r K_φ (1/r₀) = {est['K_r']:.4f} × {est['K_phi']:.4f} × {est['inv_r0_mm']:.8e} = {est['inv_r_mm']:.8e} mm⁻¹",
-                f"e₂ = (1/r)l₀²/10 = {est['inv_r_mm']:.8e} × ({l0_m*1000.0:.2f})² / 10 = {est['e2_mm']:.2f} mm",
-                f"M₂ = N_Ed e₂ = {N_Ed_kN:.2f} × {est['e2_mm']/1000.0:.5f} = {est['M2_kNm']:.2f} kNm",
-            )
-        ))
-        k = 10
-    else:
-        passos.append(_passo(
-            "8. Classificação do pilar",
-            r"\lambda\leq\lambda_{lim}\ ;\ M_2=0",
-            _html_substituicao(
-                f"λ = {lamb:.2f}",
-                f"λ_lim = {est['lambda_lim']:.2f}",
-                f"{lamb:.2f} ≤ {est['lambda_lim']:.2f} ⇒ pilar não esbelto e M₂ = 0,00 kNm",
-            )
-        ))
-        k = 9
-
-    # Momento final
-    if usar_momentos_extremidade:
-        if est["esbelto"]:
-            passos.append(_passo(
-                f"{k}. Momento final de dimensionamento",
-                r"M_{Ed}=\max\left(M_{02}\ ;\ M_{0e}+M_2\ ;\ M_{01}+0.5M_2\ ;\ M_{min}\right)",
-                _html_substituicao(
-                    f"M_02 = {momentos['M02_kNm']:.2f} kNm",
-                    f"M_0e + M₂ = {momentos['M0e_kNm']:.2f} + {est['M2_kNm']:.2f} = {momentos['M0e_kNm'] + est['M2_kNm']:.2f} kNm",
-                    f"M_01 + 0,5M₂ = {momentos['M01_kNm']:.2f} + 0,5 × {est['M2_kNm']:.2f} = {momentos['M01_kNm'] + 0.5 * est['M2_kNm']:.2f} kNm",
-                    f"M_min = {imperfeicao['M_min_kNm']:.2f} kNm",
-                    f"Termo governante = {est['termo_governante']}",
-                    f"M_Ed,total = {est['M_total_kNm']:.2f} kNm",
-                )
-            ))
-        else:
-            passos.append(_passo(
-                f"{k}. Momento final de dimensionamento",
-                r"M_{Ed}=\max(M_{02}\ ;\ M_{min})",
-                _html_substituicao(
-                    f"M_02 = {momentos['M02_kNm']:.2f} kNm",
-                    f"M_min = {imperfeicao['M_min_kNm']:.2f} kNm",
-                    f"M_Ed,total = max({momentos['M02_kNm']:.2f} ; {imperfeicao['M_min_kNm']:.2f}) = {est['M_total_kNm']:.2f} kNm",
-                    f"Termo governante = {est['termo_governante']}",
-                )
-            ))
-    else:
-        passos.append(_passo(
-            f"{k}. Momento final de dimensionamento",
-            r"M_{Ed,tot}=M_{0Ed}+M_2",
-            _html_substituicao(
-                f"M_Ed,tot = M_0Ed + M₂ = {M0_Ed_kNm:.2f} + {est['M2_kNm']:.2f} = {est['M_total_kNm']:.2f} kNm",
-            )
-        ))
-
-    # Seleção da armadura
-    passos.append(_passo(
-        f"{k+1}. Seleção e disposição da armadura longitudinal",
-        r"A_{s,prov}=\sum\frac{\pi\phi_i^2}{4}",
-        _html_substituicao(
-            "Combinações avaliadas: 4, 6 ou 8 varões; Ø12, Ø16, Ø20, Ø25 e Ø32; distribuição perimetral e por duas faces opostas, com simetria e verificação geométrica.",
-            f"Solução selecionada = {melhor['combinacao_str']}",
-            f"Disposição selecionada = {melhor.get('disposicao_label', 'Distribuição perimetral')}",
-            _substituicao_area_armadura(melhor),
-        )
-    ))
-
-    # Equilíbrio da secção
-    linhas_eq = _detalhe_equilibrio_numerico(
-        sec=sec,
-        b_mm=b_mm,
-        h_mm=h_mm,
-        f_cd=f_cd,
-        f_yd=f_yd,
-        N_Ed_kN=N_Ed_kN,
-    )
-    passos.append(_passo(
-        f"{k+2}. Verificação resistente da secção com a armadura adotada",
-        r"N_{Rd}=C_c+\sum F_{s,i}\ ;\ M_{Rd}=C_cz_c+\sum F_{s,i}z_i",
-        _html_substituicao(*linhas_eq)
-    ))
-
-    # Verificação final
-    passos.append(_passo(
-        f"{k+3}. Síntese das verificações finais",
-        r"A_{s,prov}\leq A_{s,max}\ ;\ N_{Rd}\approx N_{Ed}\ ;\ M_{Rd}\geq M_{Ed,tot}",
-        _html_substituicao(
-            f"A_s,prov = {melhor['area_total_cm2']:.2f} cm² ≤ A_s,max = {Asmax/100.0:.2f} cm²",
-            f"N_Rd = {sec['N_Rd_N']/1000.0:.2f} kN ≈ N_Ed = {N_Ed_kN:.2f} kN",
-            f"M_Rd = {melhor['M_Rd_kNm']:.2f} kNm ≥ M_Ed,tot = {est['M_total_kNm']:.2f} kNm",
-            "Resultado: as verificações consideradas no âmbito do módulo foram satisfeitas.",
-        )
-    ))
-
-    def resumo(solucao):
-        if not solucao:
-            return None
-        return {
-            "combinacao_str": solucao["combinacao_str"],
-            "As_final_cm2": round(solucao["area_total_cm2"], 2),
-            "area_total_cm2": solucao["area_total_cm2"],
-            "disposicao": solucao.get("disposicao"),
-            "disposicao_label": solucao.get("disposicao_label"),
-        }
-
-    desenho = {
-        "b": b_mm,
-        "h": h_mm,
-        "c_nom": c_nom_mm,
-        "phi_estribo": PHI_ESTRIBO_MM,
-        "posicoes": melhor["posicoes"],
+def gerar_graficos_pilar_flexao_composta(resultado_pilar):
+    """Acrescenta a representação gráfica ao resultado resistente já verificado."""
+    resultado = dict(resultado_pilar)
+    resultado["secao_deformacoes_svg"] = gerar_secao_deformacoes_pilar_svg(resultado_pilar)
+    resultado["desenho_svg"] = gerar_secao_pilar_svg(resultado_pilar)
+    resultado["diagrama_deformacoes_svg"] = gerar_diagrama_deformacoes_pilar_svg(resultado_pilar)
+    resultado["diagrama_tensoes_svg"] = gerar_diagrama_tensoes_pilar_svg(resultado_pilar)
+    resultado["diagrama_forcas_svg"] = gerar_diagrama_forcas_pilar_svg(resultado_pilar)
+    resultado["graficos_materiais_svg"] = gerar_graficos_materiais_pilar_svg(resultado_pilar)
+    fornecida = "verificacao_resistente" in resultado_pilar and "armaduras" in resultado_pilar
+    resultado["graficos_pilar"] = {
+        "estado": "estado_resistente_final_com_armaduras_fornecidas" if fornecida else "dimensionamento_sem_selecao",
+        "X_cm": (resultado_pilar["verificacao_resistente"]["X_cm"] if fornecida
+                 else resultado_pilar["solucao_teorica"]["X_cm"]),
+        "fonte": "resultado_resistente_final" if fornecida else "equilibrio_do_dimensionamento",
     }
+    return resultado
 
-    return {
-        "status": "Sucesso",
-        "mensagem": "Dimensionamento do pilar efetuado com sucesso.",
-        "combinacao_final": melhor["combinacao_str"],
-        "As_final_cm2": f"{melhor['area_total_cm2']:.2f}",
-        "disposicao": melhor.get("disposicao"),
-        "disposicao_label": melhor.get("disposicao_label"),
-        "combinacao_unica": resumo(melhor_unica),
-        "combinacao_mista": resumo(melhor_mista),
-        "passos": passos,
-        "dados_desenho": desenho,
-        "comprimento_real_m": None if usar_l0_manual else l_m,
-        "l0_m": l0_m,
-        "beta_l0": beta_l0,
-        "modo_l0": descricao_l0,
-        "cond_ligacao": cond_ligacao,
-        "cond_ligacao_label": descricao_l0 if not usar_l0_manual else "Comprimento efetivo introduzido manualmente",
-        "e_i_mm": imperfeicao["e_i_mm"],
-        "M_i_kNm": imperfeicao["M_i_kNm"],
-        "M1_Ed_kNm": (imperfeicao["M1_Ed_kNm"] if not usar_momentos_extremidade else momentos["M02_kNm"]),
-        "e0_mm": imperfeicao["e0_mm"],
-        "M_min_kNm": imperfeicao["M_min_kNm"],
-        "M0_Ed_kNm": M0_Ed_kNm,
-        "M_Ed_entrada_kNm": (M_Ed_kNm if not usar_momentos_extremidade else None),
-        "usar_momentos_extremidade": usar_momentos_extremidade,
-        "M_01_entrada_kNm": (momentos["M_01_entrada_kNm"] if usar_momentos_extremidade else None),
-        "M_02_entrada_kNm": (momentos["M_02_entrada_kNm"] if usar_momentos_extremidade else None),
-        "M_01_analise_kNm": (momentos.get("M01_analise_kNm") if usar_momentos_extremidade else None),
-        "M_02_analise_kNm": (momentos.get("M02_analise_kNm") if usar_momentos_extremidade else None),
-        "M_01_kNm": momentos["M01_kNm"],
-        "M_02_kNm": momentos["M02_kNm"],
-        "r_m": momentos["r_m"],
-        "M0e_kNm": momentos["M0e_kNm"],
-        "termo_momento_governante": est.get("termo_governante"),
-        "termos_momento_final": est.get("termos_momento_final", {}),
-        "phi_ef": phi_ef_usado,
-        "considerar_fluencia": bool(considerar_fluencia),
-        "lambda": lamb,
-        "lambda_lim": est["lambda_lim"],
-        "classificacao": "Esbelto" if est["esbelto"] else "Não esbelto",
-        "M2_kNm": est["M2_kNm"],
-        "M_Ed_total_kNm": est["M_total_kNm"],
-        "M_Rd_kNm": melhor["M_Rd_kNm"],
-        "N_Rd_kN": sec["N_Rd_N"] / 1000.0,
-        "x_mm": sec["x_mm"],
-        "As_min_cm2": Asmin / 100.0,
-        "As_max_cm2": Asmax / 100.0,
-        "omega": est["omega"],
-        "A_esbelteza": est["A"],
-        "B_esbelteza": est["B"],
-        "C_esbelteza": est["C"],
-        "K_r": est["K_r"],
-        "K_phi": est["K_phi"],
-        "e2_mm": est["e2_mm"],
 
-        # Diagrama de extensões e classificação convencional do estado resistente
-        "epsilon_cu2": EPSILON_CU2,
-        "epsilon_c_max": float(sec.get("epsilon_c_top", EPSILON_CU2)),
-        "epsilon_c_bottom": float(sec.get("epsilon_c_bottom", EPSILON_CU2 * (1.0 - h_mm / sec["x_mm"]))),
-        "regime_deformacao": sec.get("regime_deformacao", "eixo_neutro_na_secao"),
-        "epsilon_yd": epsilon_yd_final,
-        "epsilon_cu2_permille": round(EPSILON_CU2 * 1000.0, 3),
-        "epsilon_c_max_permille": round(float(sec.get("epsilon_c_top", EPSILON_CU2)) * 1000.0, 3),
-        "epsilon_yd_permille": round(epsilon_yd_final * 1000.0, 3),
-        "epsilon_s_tracao_permille": round(modo_rotura["epsilon_s_tracao_max"] * 1000.0, 3),
-        "epsilon_s_compressao_permille": round(modo_rotura["epsilon_s_compressao_max"] * 1000.0, 3),
-        "modo_rotura": modo_rotura["grupo"],
-        "modo_rotura_designacao": modo_rotura["designacao"],
-        "modo_rotura_descricao": modo_rotura["descricao"],
-        "graficos_materiais_svg": graficos_materiais_svg,
+def gerar_secao_deformacoes_pilar_svg(resultado_pilar):
+    """Representa a compatibilidade do pilar sem assumir tração na face oposta.
+
+    Quando ainda não existe disposição construtiva, são representadas apenas as
+    armaduras teóricas e a posição teórica do eixo neutro.
+    """
+    from .secao_deformacoes_service import gerar_secao_deformacoes_svg
+
+    entrada = resultado_pilar["entrada"]
+    fornecida = ("armaduras" in resultado_pilar
+                 and "verificacao_resistente" in resultado_pilar)
+    estado = (resultado_pilar["verificacao_resistente"] if fornecida
+              else resultado_pilar["solucao_teorica"])
+    areas = resultado_pilar["armaduras"] if fornecida else None
+    inferior = (areas["Ast_prov_cm2"] if fornecida else estado["Ast_req_cm2"])
+    superior = (areas["Asc_prov_cm2"] if fornecida else estado["Asc_req_cm2"])
+    estado_oposto = estado["armadura_oposta_estado"]
+    eps_oposta = abs(estado["epsilon_st"]) if estado_oposto == "tracao" else -abs(estado["epsilon_st"])
+    camadas = ({
+        "inferior": areas["face_oposta"],
+        "superior": areas["face_comprimida"],
+    } if fornecida else None)
+    return gerar_secao_deformacoes_svg(
+        b_cm=entrada["b_cm"], h_cm=entrada["h_cm"],
+        d_cm=entrada["d_cm"], a_cm=entrada["a_cm"],
+        X_cm=estado["X_cm"], eps_cu=PILAR_EPSILON_CU3,
+        eps_st=eps_oposta, eps_sc=-abs(estado["epsilon_sc"]),
+        area_inferior_cm2=inferior, area_superior_cm2=superior,
+        designacao_inferior="Face oposta, A_st" if fornecida else "Face oposta, A_st,req",
+        designacao_superior="Face comprimida, A_sc" if fornecida else "Face comprimida, A_sc,req",
+        legenda=("Pilar — estado resistente final" if fornecida
+                 else "Pilar — dimensionamento da secção"),
+        estado_inferior=estado_oposto, camadas=camadas,
+    )
+
+
+def preparar_apresentacao_teorica_pilar(resultado_pilar):
+    """Gera a memória e TODOS os gráficos apenas a partir do dimensionamento.
+
+    Não cria armaduras fornecidas nem uma capacidade M_Rd fictícia.
+    """
+    resultado = gerar_memoria_calculo_pilar_flexao_composta(resultado_pilar)
+    return gerar_graficos_pilar_flexao_composta(resultado)
+
+
+def preparar_verificacoes_visuais_pilar(resultado):
+    """Disponibiliza as deformações do pilar para leitura em permilagem.
+
+    Mantém a convenção de sinais do motor e utiliza os seus resultados,
+    sem repetir a pesquisa do eixo neutro ou a verificação resistente.
+    """
+    if resultado.get("status") not in ("Sucesso", "Parcial"):
+        return resultado
+    teorico = resultado["solucao_teorica"]
+    resultado["apresentacao_verificacoes"] = {
+        "epsilon_sc_permille": 1000.0 * teorico["epsilon_sc"],
+        "epsilon_st_permille": 1000.0 * teorico["epsilon_st"],
+        "epsilon_st_abs_permille": 1000.0 * abs(teorico["epsilon_st"]),
+        "epsilon_yd_permille": 1000.0 * resultado["materiais"]["epsilon_yd"],
     }
+    return resultado

@@ -1,130 +1,324 @@
 {% extends "calculos/base.html" %}
-{% load static %}
+{% load calculos_extras %}
+{% load static calculos_extras %}
+{% load l10n %}
 
-{% block title %}Dimensionamento de Pilares{% endblock %}
+{% block title %}Dimensionamento de Pilar{% endblock %}
 {% block content %}
 <div class="engineering-page">
-    <div class="page-breadcrumb"><a href="{% url 'pagina_inicial' %}"><i class="fa-solid fa-house"></i> Menu Principal</a><i class="fa-solid fa-chevron-right"></i><span>Dimensionamento de Pilar</span></div>
+    <div class="page-breadcrumb">
+        <a href="{% url 'pagina_inicial' %}"><i class="fa-solid fa-house"></i> Menu Principal</a>
+        <i class="fa-solid fa-chevron-right"></i>
+        <span>Dimensionamento de Pilar</span>
+    </div>
+
     <header class="engineering-header column-header">
         <div class="engineering-header-icon"><i class="fa-solid fa-i-cursor"></i></div>
-        <div><h1>Dimensionamento de Pilar</h1><p>Flexão composta reta e verificação da esbelteza segundo a EN 1992-1-1.</p></div>
+        <div>
+            <h1>Dimensionamento de Pilar</h1>
+            <p>Dimensionamento de pilares em flexão composta com compressão, compatibilidade de deformações e equilíbrio da secção.</p>
+        </div>
     </header>
 
-    <div class="engineering-workbench column-workbench results-below-input">
+    <div class="engineering-workbench column-workbench results-below-input pilar-workbench{% if resultado %} pilar-com-resultado{% endif %}">
         <div class="engineering-main-column">
-        <section class="technical-card input-card">
-            <form method="post" id="form-pilar" class="engineering-form">
-                {% csrf_token %}
-                <div class="form-section-block">
-                    <div class="section-tab-title"><span>1</span><div><strong>Geometria e materiais</strong><small>Definição da secção e propriedades resistentes</small></div></div>
-                    <div class="field-grid two-columns">
-                        <div class="form-group"><label>Largura <span>b [mm]</span></label><input type="number" step="any" name="b" value="{{ input_data.b|default:'300' }}" required min="1"></div>
-                        <div class="form-group"><label>Altura <span>h [mm]</span></label><input type="number" step="any" name="h" value="{{ input_data.h|default:'400' }}" required min="1"></div>
-                        <div class="form-group"><label>Comprimento real <span>l [m]</span></label><input type="number" step="any" name="l" id="comprimento-real" value="{{ input_data.l|default:'3.50' }}" required min="0.1"></div>
-                        <div class="form-group"><label>Recobrimento nominal <span>c<sub>nom</sub> [mm]</span></label><input type="number" step="any" name="c_nom" value="{{ input_data.c_nom|default:'30' }}" required min="1"></div>
-                        <div class="form-group"><label>Classe do Betão</label><select name="f_ck" class="form-control"><option value="20" {% if input_data.f_ck == '20' %}selected{% endif %}>C20/25</option><option value="25" {% if not input_data.f_ck or input_data.f_ck == '25' %}selected{% endif %}>C25/30</option><option value="30" {% if input_data.f_ck == '30' %}selected{% endif %}>C30/37</option><option value="35" {% if input_data.f_ck == '35' %}selected{% endif %}>C35/45</option><option value="40" {% if input_data.f_ck == '40' %}selected{% endif %}>C40/50</option><option value="45" {% if input_data.f_ck == '45' %}selected{% endif %}>C45/55</option><option value="50" {% if input_data.f_ck == '50' %}selected{% endif %}>C50/60</option></select></div>
-                        <div class="form-group"><label>Classe do Aço</label><select name="f_yk" class="form-control"><option value="400" {% if input_data.f_yk == '400' %}selected{% endif %}>A400</option><option value="500" {% if not input_data.f_yk or input_data.f_yk == '500' %}selected{% endif %}>A500</option></select></div>
+            <section class="technical-card input-card">
+                <form method="post" id="form-pilar" class="engineering-form formulario-estrutural-organizado">
+                    {% csrf_token %}
+
+                    <div class="form-section-block grouped-inputs">
+                        <div class="section-tab-title">
+                            <span>1</span>
+                            <div>
+                                <strong>Geometria da secção</strong>
+                                <small>Dimensões da secção e cotas das armaduras, em centímetros</small>
+                            </div>
+                        </div>
+                        <div class="field-grid two-columns">
+                            <div class="form-group">
+                                <label>Largura <span>b [cm]</span></label>
+                                <input type="number" step="any" name="b" value="{{ input_data.b|default:'30' }}" required min="0.01">
+                            </div>
+                            <div class="form-group">
+                                <label>Altura <span>h [cm]</span></label>
+                                <input type="number" step="any" name="h" value="{{ input_data.h|default:'40' }}" required min="0.01">
+                            </div>
+                            <div class="form-group">
+                                <label>Altura útil <span>d [cm]</span></label>
+                                <input type="number" step="any" name="d" value="{{ input_data.d|default:'34' }}" required min="0.01">
+                                <small>Distância da face comprimida ao centro da armadura da face oposta.</small>
+                            </div>
+                            <div class="form-group">
+                                <label>Posição da armadura comprimida (Superior) <span>a′ [cm]</span></label>
+                                <input type="number" step="any" name="a" value="{{ input_data.a|default:'8' }}" required min="0.01">
+                                <small>Distância da face comprimida ao centro de A<sub>sc</sub>.</small>
+                            </div>
+                        </div>
+                        <div class="form-helper-box">
+                            O modelo requer <strong>0 &lt; a′ &lt; d &lt; h</strong>. A distância inferior é <strong>a = h − d</strong>; a distância superior <strong>a′</strong> é independente. Todas as dimensões são introduzidas em centímetros: 0,40 m corresponde a 40 cm, não a 0,40 cm.
+                        </div>
+                    </div>
+
+                    <div class="form-section-block grouped-inputs">
+                        <div class="section-tab-title">
+                            <span>2</span>
+                            <div>
+                                <strong>Materiais</strong>
+                                <small>Classes de resistência e coeficiente do betão</small>
+                            </div>
+                        </div>
+                        <div class="field-grid two-columns">
+                            <div class="form-group">
+                                <label>Classe do Betão</label>
+                                <select name="f_ck" class="form-control">
+                                    <option value="20" {% if input_data.f_ck == '20' %}selected{% endif %}>C20/25</option>
+                                    <option value="25" {% if not input_data.f_ck or input_data.f_ck == '25' %}selected{% endif %}>C25/30</option>
+                                    <option value="30" {% if input_data.f_ck == '30' %}selected{% endif %}>C30/37</option>
+                                    <option value="35" {% if input_data.f_ck == '35' %}selected{% endif %}>C35/45</option>
+                                    <option value="40" {% if input_data.f_ck == '40' %}selected{% endif %}>C40/50</option>
+                                    <option value="45" {% if input_data.f_ck == '45' %}selected{% endif %}>C45/55</option>
+                                    <option value="50" {% if input_data.f_ck == '50' %}selected{% endif %}>C50/60</option>
+                                </select>
+                            </div>
+                            <div class="form-group">
+                                <label>Classe do Aço</label>
+                                <select name="f_yk" class="form-control">
+                                    <option value="400" {% if input_data.f_yk == '400' %}selected{% endif %}>A400</option>
+                                    <option value="500" {% if not input_data.f_yk or input_data.f_yk == '500' %}selected{% endif %}>A500</option>
+                                </select>
+                            </div>
+                            <div class="form-group">
+                                <label>Coeficiente do betão <span>α<sub>cc</sub></span></label>
+                                <input type="number" step="any" name="alpha_cc" value="{{ input_data.alpha_cc|default:'1.00' }}" required min="0.80" max="1.00">
+                                <small>Intervalo admitido: 0,80 a 1,00.</small>
+                            </div>
+                        </div>
+                    </div>
+
+                    <div class="form-section-block grouped-inputs">
+                        <div class="section-tab-title">
+                            <span>3</span>
+                            <div>
+                                <strong>Esforços de cálculo</strong>
+                                <small>Esforço normal de compressão positivo e momento fletor</small>
+                            </div>
+                        </div>
+                        <div class="field-grid two-columns">
+                            <div class="form-group">
+                                <label>Esforço normal <span>N<sub>Ed</sub> [kN]</span></label>
+                                <input type="number" step="any" name="N_Ed" value="{{ input_data.N_Ed|default:'1100' }}" required min="0.01">
+                            </div>
+                            <div class="form-group">
+                                <label>Momento fletor <span>M<sub>Ed</sub> [kNm]</span></label>
+                                <input type="number" step="any" name="M_Ed" value="{{ input_data.M_Ed|default:'230' }}" required min="0">
+                            </div>
+                        </div>
+                    </div>
+
+                    <div class="form-actions engineering-actions">
+                        <button type="submit" class="btn-principal"><i class="fa-solid fa-calculator"></i> Dimensionar</button>
+                        <button type="button" id="limparBtn" class="btn-secundario"><i class="fa-solid fa-eraser"></i> Limpar</button>{% if resultado.calculo_id and resultado.status != 'Erro' %}<a class="report-link report-link-inline pdf-action" href="{% url 'gerar_relatorio_pdf' resultado.calculo_id %}" target="_blank" rel="noopener"><i class="fa-solid fa-file-pdf"></i> Gerar relatório PDF</a>{% endif %}
+                    </div>
+                </form>
+            </section>
+
+            {% if resultado %}
+            <section class="technical-card result-detail-card {% if resultado.status == 'Sucesso' %}result-ok{% elif resultado.status == 'Parcial' %}result-partial{% else %}result-error{% endif %}" style="grid-column:1 / -1 !important;width:100%;box-sizing:border-box;">
+                <div class="technical-card-heading compact">
+                    <div>
+                        <span class="eyebrow">Resultado final</span>
+                        <h2>{% if resultado.status == 'Sucesso' %}Dimensionamento do pilar{% elif resultado.status == 'Parcial' %}Dimensionamento do pilar{% else %}Verifique os dados introduzidos{% endif %}</h2>
+                    </div>
+                    <span class="status-dot"><i class="fa-solid {% if resultado.status != 'Erro' %}fa-circle-check{% else %}fa-circle-exclamation{% endif %}"></i></span>
+                </div>
+                <p class="result-message result-message-large">{{ resultado.mensagem }}</p>
+
+                {% if resultado.status != 'Erro' %}
+                <div class="result-highlight-box">
+                    <span>Armadura longitudinal requerida</span>
+                    <strong>A<sub>s</sub> = {{ resultado.solucao_teorica.As_req_cm2|num2 }} cm²</strong>
+                    <small>X = {{ resultado.solucao_teorica.X_cm|num2 }} cm</small>
+                </div>
+
+                <div class="result-description-list">
+                    <div class="result-description-row"><span class="result-description-label">Excentricidade</span><span class="result-description-value">e = {{ resultado.solicitacoes.e_cm|num2 }} cm</span></div>
+                    <div class="result-description-row"><span class="result-description-label">Eixo neutro do dimensionamento</span><span class="result-description-value">X = {{ resultado.solucao_teorica.X_cm|num2 }} cm</span></div>
+                    <div class="result-description-row"><span class="result-description-label">Armadura comprimida requerida</span><span class="result-description-value">A<sub>sc,req</sub> = {{ resultado.solucao_teorica.Asc_req_cm2|num2 }} cm²</span></div>
+                    <div class="result-description-row"><span class="result-description-label">Armadura da face oposta requerida</span><span class="result-description-value">A<sub>st,req</sub> = {{ resultado.solucao_teorica.Ast_req_cm2|num2 }} cm²</span></div>
+                </div>
+                <div class="result-checks-panel">
+                    <h3>Compatibilidade e verificação das armaduras</h3>
+                    <div class="result-description-list">
+                        <div class="result-description-row">
+                            <span class="result-description-label">{% if resultado.solucao_teorica.Asc_req_cm2 <= 0 %}Deformação na posição superior (sem armadura resistente requerida){% else %}Face comprimida — ε<sub>sc</sub> ≥ ε<sub>yd</sub>?{% endif %}</span>
+                            <span class="result-description-value">ε<sub>sc</sub> = {{ resultado.apresentacao_verificacoes.epsilon_sc_permille|num4 }} ‰; ε<sub>yd</sub> = {{ resultado.apresentacao_verificacoes.epsilon_yd_permille|num4 }} ‰ {% if resultado.solucao_teorica.Asc_req_cm2 <= 0 %}<strong class="check-state check-neutral">Referência geométrica</strong>{% else %}<strong class="check-state {% if resultado.solucao_teorica.compressao_em_cedencia %}check-pass{% else %}check-neutral{% endif %}">{% if resultado.solucao_teorica.compressao_em_cedencia %}Em cedência{% else %}Regime elástico{% endif %}</strong>{% endif %}</span>
+                        </div>
+                        <div class="result-description-row"><span class="result-description-label">{% if resultado.solucao_teorica.Asc_req_cm2 <= 0 %}Tensão de referência na posição superior (sem armadura requerida){% else %}Tensão da face comprimida{% endif %}</span><span class="result-description-value">σ<sub>sc</sub> = {{ resultado.solucao_teorica.sigma_sc_MPa|num2 }} MPa; σ′<sub>sc</sub> = {{ resultado.solucao_teorica.sigma_sc_corr_MPa|num2 }} MPa</span></div>
+                        <div class="result-description-row">
+                            <span class="result-description-label">Face inferior (oposta) — |ε<sub>st</sub>| ≥ ε<sub>yd</sub>?</span>
+                            <span class="result-description-value">{{ resultado.solucao_teorica.armadura_oposta_estado|capfirst }}; ε<sub>st</sub> = {{ resultado.apresentacao_verificacoes.epsilon_st_permille|num4 }} ‰; |ε<sub>st</sub>| = {{ resultado.apresentacao_verificacoes.epsilon_st_abs_permille|num4 }} ‰ <strong class="check-state {% if resultado.solucao_teorica.armadura_oposta_em_cedencia %}check-pass{% else %}check-neutral{% endif %}">{% if resultado.solucao_teorica.armadura_oposta_em_cedencia %}Em cedência{% else %}Regime elástico{% endif %}</strong></span>
+                        </div>
+                        <div class="result-description-row"><span class="result-description-label">Tensão da face oposta</span><span class="result-description-value">σ<sub>st</sub> = {{ resultado.solucao_teorica.sigma_st_MPa|num2 }} MPa (módulo; sinal definido pelo estado da face)</span></div>
+                        <div class="result-description-row"><span class="result-description-label">Equilíbrio do dimensionamento</span><span class="result-description-value">Residual N = {{ resultado.equilibrio.residual_N_kN|num2 }} kN; residual M = {{ resultado.equilibrio.residual_M_kNm|num2 }} kNm</span></div>
                     </div>
                 </div>
-
-                <div class="form-section-block">
-                    <div class="section-tab-title"><span>2</span><div><strong>Esforços de cálculo</strong><small>Esforço axial e momentos de primeira ordem</small></div></div>
-                    <div class="field-grid two-columns">
-                        <div class="form-group"><label>Esforço axial <span>N<sub>Ed</sub> [kN]</span></label><input type="number" step="any" name="N_Ed" value="{{ input_data.N_Ed|default:'800' }}" required min="0.1"></div>
-                        <div class="form-group" id="grupo-momento-simples"><label>Momento de 1.ª ordem <span>M<sub>Ed</sub> [kNm]</span></label><input type="number" step="any" name="M_Ed" id="momento-ed" value="{{ input_data.M_Ed|default:'100' }}" min="0"><small>Modo simples: M₀₁ = M₀₂.</small></div>
-                    </div>
-                    <label class="option-card"><input type="checkbox" name="usar_momentos_extremidade" id="usar-momentos-extremidade" {% if input_data.usar_momentos_extremidade %}checked{% endif %}><span class="option-card-icon"><i class="fa-solid fa-wave-square"></i></span><span><strong>Considerar momentos distintos nas extremidades</strong><small>Utilize valores com sinal para representar a distribuição real dos momentos.</small></span></label>
-                    <div id="grupo-momentos-extremidade" class="conditional-panel"><div class="field-grid two-columns"><div class="form-group"><label>Extremidade 1 <span>M₀₁ [kNm]</span></label><input type="number" step="any" name="M_01" id="momento-01" value="{{ input_data.M_01|default:'' }}"></div><div class="form-group"><label>Extremidade 2 <span>M₀₂ [kNm]</span></label><input type="number" step="any" name="M_02" id="momento-02" value="{{ input_data.M_02|default:'' }}"></div></div></div>
-                </div>
-
-                <div class="form-section-block">
-                    <div class="section-tab-title"><span>3</span><div><strong>Estabilidade</strong><small>Condições de ligação, comprimento efetivo e fluência</small></div></div>
-                    <div class="form-group"><label>Condições de Ligação</label><select name="cond_ligacao" class="form-control" id="cond-ligacao"><option value="artic-artic" {% if input_data.cond_ligacao == 'artic-artic' %}selected{% endif %}>Articulado - Articulado</option><option value="encab-artic" {% if not input_data.cond_ligacao or input_data.cond_ligacao == 'encab-artic' %}selected{% endif %}>Encastrado - Articulado</option><option value="artic-encab" {% if input_data.cond_ligacao == 'artic-encab' %}selected{% endif %}>Articulado - Encastrado</option><option value="encab-encab" {% if input_data.cond_ligacao == 'encab-encab' %}selected{% endif %}>Encastrado - Encastrado</option><option value="encab-livre" {% if input_data.cond_ligacao == 'encab-livre' %}selected{% endif %}>Encastrado - Livre</option><option value="livre-encab" {% if input_data.cond_ligacao == 'livre-encab' %}selected{% endif %}>Livre - Encastrado</option></select></div>
-                    <div class="option-grid">
-                        <label class="option-card"><input type="checkbox" name="usar_l0_manual" id="usar-l0-manual" {% if input_data.usar_l0_manual %}checked{% endif %}><span class="option-card-icon"><i class="fa-solid fa-ruler-vertical"></i></span><span><strong>Introduzir l₀ manualmente</strong><small>Substitui a estimativa a partir das condições de ligação.</small></span></label>
-                        <label class="option-card"><input type="checkbox" name="considerar_fluencia" id="considerar-fluencia" {% if input_data.considerar_fluencia %}checked{% endif %}><span class="option-card-icon"><i class="fa-solid fa-hourglass-half"></i></span><span><strong>Considerar fluência</strong><small>Ativa o coeficiente efetivo de fluência no cálculo.</small></span></label>
-                    </div>
-                    <div class="conditional-grid"><div id="grupo-l0-manual" class="conditional-panel"><div class="form-group"><label>Comprimento efetivo <span>l₀ [m]</span></label><input type="number" step="any" name="l0_manual" id="l0-manual" value="{{ input_data.l0_manual|default:'' }}" min="0.1"></div></div><div id="grupo-fluencia" class="conditional-panel"><div class="form-group"><label>Coeficiente efetivo <span>φ<sub>ef</sub></span></label><input type="number" step="0.01" name="phi_ef" id="phi-ef" value="{{ input_data.phi_ef|default:'0.87' }}" min="0"></div></div></div>
-                </div>
-
-                <div class="form-actions engineering-actions"><button type="submit" class="btn-principal"><i class="fa-solid fa-calculator"></i> Dimensionar</button><button type="button" id="limparBtn" class="btn-secundario"><i class="fa-solid fa-eraser"></i> Limpar</button></div>
-            </form>
-        </section>
-
-        {% if resultado %}
-        <section class="technical-card result-detail-card {% if resultado.status == 'Sucesso' %}result-ok{% else %}result-error{% endif %}">
-            <div class="technical-card-heading compact">
-                <div>
-                    <span class="eyebrow">Resultado final</span>
-                    <h2>{% if resultado.status == 'Sucesso' %}Dimensionamento do pilar{% else %}Verifique os dados introduzidos{% endif %}</h2>
-                </div>
-                <span class="status-dot"><i class="fa-solid {% if resultado.status == 'Sucesso' %}fa-circle-check{% else %}fa-circle-exclamation{% endif %}"></i></span>
-            </div>
-            <p class="result-message result-message-large">{{ resultado.mensagem }}</p>
-
-            {% if resultado.status == 'Sucesso' %}
-            <div class="result-highlight-box">
-                <span>Armadura a adotar</span>
-                <strong>{{ resultado.combinacao_final }}</strong>
-                <small>A<sub>s</sub> = {{ resultado.As_final_cm2 }} cm²</small>
-            </div>
-
-            <div class="result-description-list">
-                <div class="result-description-row"><span class="result-description-label">Comprimento efetivo</span><span class="result-description-value">l₀ = {{ resultado.l0_m|floatformat:3 }} m</span></div>
-                {% if resultado.e_i_mm != None or resultado.M_i_kNm != None %}<div class="result-description-row"><span class="result-description-label">Imperfeição geométrica</span><span class="result-description-value">eᵢ = {{ resultado.e_i_mm|floatformat:2 }} mm{% if resultado.M_i_kNm != None %} &nbsp; | &nbsp; Mᵢ = {{ resultado.M_i_kNm|floatformat:2 }} kNm{% endif %}</span></div>{% endif %}
-                {% if resultado.usar_momentos_extremidade %}
-                    {% if resultado.M_01_kNm != None or resultado.M_02_kNm != None %}<div class="result-description-row"><span class="result-description-label">Momentos nas extremidades</span><span class="result-description-value">M₀₁ = {{ resultado.M_01_kNm|floatformat:2 }} kNm &nbsp; | &nbsp; M₀₂ = {{ resultado.M_02_kNm|floatformat:2 }} kNm</span></div>{% endif %}
-                    {% if resultado.M0e_kNm != None %}<div class="result-description-row"><span class="result-description-label">Momento equivalente</span><span class="result-description-value">M₀e = {{ resultado.M0e_kNm|floatformat:2 }} kNm</span></div>{% endif %}
-                {% else %}
-                    {% if resultado.M1_Ed_kNm != None %}<div class="result-description-row"><span class="result-description-label">Momento de 1.ª ordem com imperfeição</span><span class="result-description-value">M₁ = M<sub>Ed</sub> + Mᵢ = {{ resultado.M1_Ed_kNm|floatformat:2 }} kNm</span></div>{% endif %}
-                    {% if resultado.M0_Ed_kNm != None %}<div class="result-description-row"><span class="result-description-label">Momento de primeira ordem adotado</span><span class="result-description-value">M₀Ed = {{ resultado.M0_Ed_kNm|floatformat:2 }} kNm</span></div>{% endif %}
+                {% if resultado.status == 'Parcial' %}
+                <p class="technical-note">Os resultados indicam as áreas de armadura requeridas pelo dimensionamento.</p>
                 {% endif %}
-                {% if resultado.e0_mm != None or resultado.M_min_kNm != None %}<div class="result-description-row"><span class="result-description-label">Excentricidade mínima</span><span class="result-description-value">e₀ = {{ resultado.e0_mm|floatformat:2 }} mm{% if resultado.M_min_kNm != None %} &nbsp; | &nbsp; M<sub>min</sub> = {{ resultado.M_min_kNm|floatformat:2 }} kNm{% endif %}</span></div>{% endif %}
-                <div class="result-description-row"><span class="result-description-label">Classificação do pilar</span><span class="result-description-value">{{ resultado.classificacao }}</span></div>
-                <div class="result-description-row"><span class="result-description-label">Esbelteza</span><span class="result-description-value">λ = {{ resultado.lambda|floatformat:2 }} &nbsp; | &nbsp; λ<sub>lim</sub> = {{ resultado.lambda_lim|floatformat:2 }}</span></div>
-                {% if resultado.M2_kNm != None %}<div class="result-description-row"><span class="result-description-label">Momento de segunda ordem</span><span class="result-description-value">M₂ = {{ resultado.M2_kNm|floatformat:2 }} kNm</span></div>{% endif %}
-                <div class="result-description-row"><span class="result-description-label">Momento total de dimensionamento</span><span class="result-description-value">M<sub>Ed,total</sub> = {{ resultado.M_Ed_total_kNm|floatformat:2 }} kNm</span></div>
-                <div class="result-description-row"><span class="result-description-label">Momento resistente</span><span class="result-description-value">M<sub>Rd</sub> = {{ resultado.M_Rd_kNm|floatformat:2 }} kNm</span></div>
-                {% if resultado.N_Rd_kN != None %}<div class="result-description-row"><span class="result-description-label">Esforço normal resistente</span><span class="result-description-value">N<sub>Rd</sub> = {{ resultado.N_Rd_kN|floatformat:2 }} kN</span></div>{% endif %}
-            </div>
 
-            {% if resultado.combinacao_unica or resultado.combinacao_mista %}
-            <div class="result-options-block">
-                <strong>Opções resistentes</strong>
-                {% if resultado.combinacao_unica %}<p><span>Diâmetro único:</span> {{ resultado.combinacao_unica.combinacao_str }} ({{ resultado.combinacao_unica.As_final_cm2 }} cm²)</p>{% endif %}
-                {% if resultado.combinacao_mista %}<p><span>Opção mista:</span> {{ resultado.combinacao_mista.combinacao_str }} ({{ resultado.combinacao_mista.As_final_cm2 }} cm²)</p>{% endif %}
+                {% endif %}
+            </section>
+
+            {% if resultado.secao_deformacoes_svg %}
+            <section class="technical-card section-card calculation-result-block" style="grid-column:1 / -1;width:100%;box-sizing:border-box;">
+                <div class="technical-card-heading">
+                    <div><span class="eyebrow">Secção e compatibilidade</span><h2>Secção transversal e diagrama de deformações</h2></div>
+                    <button type="button" class="btn-secundario compact-btn" onclick="exportarSVG('pilar-secao-deformacoes','secao_deformacoes_pilar.svg')"><i class="fa-solid fa-file-image"></i> Exportar SVG</button>
+                </div>
+                <div id="pilar-secao-deformacoes" class="secao-deformacoes-unificada">{{ resultado.secao_deformacoes_svg|safe }}</div>
+                {% if resultado.status == 'Parcial' %}
+                <p class="technical-note">Secção dimensionada com as áreas de armadura requeridas.</p>
+                {% endif %}
+            </section>
+            {% endif %}
+
+            {% if resultado.diagrama_tensoes_svg or resultado.diagrama_forcas_svg %}
+            <div class="pilar-graphics-grid" style="grid-column:1 / -1 !important;width:100%;box-sizing:border-box;">
+                {% if resultado.diagrama_tensoes_svg %}
+                <section class="technical-card calculation-result-block pilar-graph-card">
+                    <div class="technical-card-heading compact">
+                        <div><span class="eyebrow">Dimensionamento</span><h2>Tensões</h2></div>
+                        <button type="button" class="btn-secundario compact-btn" onclick="exportarSVG('pilar-tensoes-container','tensoes_pilar.svg')"><i class="fa-solid fa-file-image"></i></button>
+                    </div>
+                    <div id="pilar-tensoes-container" class="pilar-graph-svg">{{ resultado.diagrama_tensoes_svg|safe }}</div>
+                </section>
+                {% endif %}
+
+                {% if resultado.diagrama_forcas_svg %}
+                <section class="technical-card calculation-result-block pilar-graph-card">
+                    <div class="technical-card-heading compact">
+                        <div><span class="eyebrow">Equilíbrio</span><h2>Forças internas do dimensionamento</h2></div>
+                        <button type="button" class="btn-secundario compact-btn" onclick="exportarSVG('pilar-forcas-container','forcas_pilar.svg')"><i class="fa-solid fa-file-image"></i></button>
+                    </div>
+                    <div id="pilar-forcas-container" class="pilar-graph-svg">{{ resultado.diagrama_forcas_svg|safe }}</div>
+                    <p class="technical-note">No pilar, o equilíbrio inclui o esforço normal N<sub>Ed</sub>. A face oposta é a face inferior (cota d); no exemplo habitual está tracionada, mas pode estar comprimida noutros estados de flexão composta.</p>
+                </section>
+                {% endif %}
             </div>
             {% endif %}
 
-            {% if resultado.calculo_id %}<a href="{% url 'gerar_relatorio_pdf' resultado.calculo_id %}" target="_blank" class="report-link report-link-inline"><i class="fa-solid fa-file-pdf"></i> Gerar relatório PDF</a>{% endif %}
+            {% if resultado.graficos_materiais_svg %}
+            <section class="technical-card full-width-card calculation-result-block" style="grid-column:1 / -1 !important;width:100%;box-sizing:border-box;">
+                <div class="technical-card-heading">
+                    <div><span class="eyebrow">Modelos constitutivos</span><h2>Betão e aço</h2></div>
+                    <button type="button" class="btn-secundario compact-btn" onclick="exportarSVG('pilar-materiais-container','materiais_pilar.svg')"><i class="fa-solid fa-file-image"></i> Exportar SVG</button>
+                </div>
+                <div id="pilar-materiais-container" class="materials-visual">{{ resultado.graficos_materiais_svg|safe }}</div>
+                <p class="technical-note">Os marcadores do aço correspondem às deformações calculadas; o equilíbrio do betão utiliza o bloco retangular equivalente.</p>
+            </section>
             {% endif %}
-        </section>
-        {% endif %}
+            {% endif %}
         </div>
 
-        <aside class="engineering-sidebar-panel">
-            {% if not resultado %}
-            <section class="technical-card guidance-card"><div class="guidance-icon"><i class="fa-solid fa-building-columns"></i></div><h2>Pilar em flexão composta</h2><p>A aplicação considera a interação N-M, imperfeições geométricas e a verificação da esbelteza para determinar a armadura longitudinal.</p><ul class="guidance-list"><li><i class="fa-solid fa-check"></i> Comprimento efetivo automático ou manual</li><li><i class="fa-solid fa-check"></i> Momentos de extremidade opcionais</li><li><i class="fa-solid fa-check"></i> Efeitos de segunda ordem</li></ul></section>
-            {% endif %}
-
-            {% if resultado.status == 'Sucesso' and resultado.desenho_svg %}<section class="technical-card section-card"><div class="technical-card-heading compact"><div><span class="eyebrow">Secção e armaduras</span><h2>Representação gráfica</h2></div></div><div id="desenho-pilar-container" class="section-preview">{{ resultado.desenho_svg|safe }}</div></section>{% endif %}
+        <aside class="engineering-sidebar-panel"{% if resultado %} hidden{% endif %} style="position:relative !important;top:auto !important;inset:auto !important;transform:none !important;">
+            <section class="technical-card guidance-card">
+                <div class="guidance-icon"><i class="fa-solid fa-building-columns"></i></div>
+                <h2>Pilar em flexão composta</h2>
+                <p>O cálculo pesquisa automaticamente a posição do eixo neutro que conduz à menor área longitudinal admissível, respeitando a compatibilidade de deformações e o equilíbrio da secção.</p>
+                <ul class="guidance-list">
+                    <li><i class="fa-solid fa-check"></i> Pesquisa automática de X</li>
+                    <li><i class="fa-solid fa-check"></i> Cedência das duas armaduras avaliada separadamente</li>
+                    <li><i class="fa-solid fa-check"></i> Fronteira A<sub>sc</sub> = 0 considerada quando aplicável</li>
+                    <li><i class="fa-solid fa-check"></i> Determinação das áreas longitudinais requeridas</li>
+                </ul>
+            </section>
         </aside>
     </div>
 
-    {% if resultado.status == 'Sucesso' and resultado.graficos_materiais_svg %}<section class="technical-card full-width-card"><div class="technical-card-heading"><div><span class="eyebrow">Estado limite resistente</span><h2>Betão e aço</h2></div></div><div id="estado-limite-materiais-pilar-container" class="materials-visual">{{ resultado.graficos_materiais_svg|safe }}</div></section>{% endif %}
-    {% if resultado.status == 'Sucesso' and resultado.passos %}<section class="technical-card full-width-card calculation-card"><div class="technical-card-heading"><div><span class="eyebrow">Memória de cálculo</span><h2>Cálculo detalhado</h2></div><span class="standard-chip">Passo a passo</span></div><ol class="calculation-steps">{% for passo in resultado.passos %}<li><div class="step-index">{{ forloop.counter }}</div><div class="step-body"><strong>{{ passo.titulo }}</strong>{% if passo.formula %}<div class="formula-line">\( {{ passo.formula }} \)</div>{% endif %}<div class="calculation-line">{{ passo.calculo|safe }}</div></div></li>{% endfor %}</ol></section>{% endif %}
+    {% if resultado.status != 'Erro' and resultado.passos %}
+    <section class="technical-card full-width-card calculation-card calculation-result-block">
+        <div class="technical-card-heading">
+            <div>
+                <span class="eyebrow">Memória de cálculo</span>
+                <h2>Cálculo detalhado</h2>
+            </div>
+            <span class="standard-chip">Passo a passo</span>
+        </div>
+        <ol class="calculation-steps">
+            {% for passo in resultado.passos %}
+            <li>
+                <div class="step-index">{{ forloop.counter }}</div>
+                <div class="step-body">
+                    <strong>{{ passo.titulo }}</strong>
+                    {% if passo.formula %}<div class="formula-line">\( {{ passo.formula }} \)</div>{% endif %}
+                    <div class="calculation-line">{{ passo.calculo|safe }}</div>
+                </div>
+            </li>
+            {% endfor %}
+        </ol>
+    </section>
+    {% endif %}
 </div>
 {% endblock %}
 
 {% block scripts %}
 <script>
+function exportarSVG(containerId, filename) {
+    const container = document.getElementById(containerId);
+    if (!container) return;
+    const svgElement = container.querySelector('svg');
+    if (!svgElement) return;
+    const serializer = new XMLSerializer();
+    let source = serializer.serializeToString(svgElement);
+    if (!source.match(/^<svg[^>]+xmlns=/)) {
+        source = source.replace(/^<svg/, '<svg xmlns="http://www.w3.org/2000/svg"');
+    }
+    const blob = new Blob([source], {type: 'image/svg+xml;charset=utf-8'});
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = filename;
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+    URL.revokeObjectURL(url);
+}
+
 document.addEventListener('DOMContentLoaded', function () {
-    const form=document.getElementById('form-pilar'), chkL0=document.getElementById('usar-l0-manual'), grupoL0=document.getElementById('grupo-l0-manual'), inputL0=document.getElementById('l0-manual'), inputL=document.getElementById('comprimento-real'), condLigacao=document.getElementById('cond-ligacao'), chkFluencia=document.getElementById('considerar-fluencia'), grupoFluencia=document.getElementById('grupo-fluencia'), inputPhi=document.getElementById('phi-ef'), chkMomentos=document.getElementById('usar-momentos-extremidade'), grupoMomentoSimples=document.getElementById('grupo-momento-simples'), grupoMomentosExtremidade=document.getElementById('grupo-momentos-extremidade'), inputMEd=document.getElementById('momento-ed'), inputM01=document.getElementById('momento-01'), inputM02=document.getElementById('momento-02');
-    function atualizarL0(){const ativo=chkL0&&chkL0.checked;if(grupoL0)grupoL0.style.display=ativo?'block':'none';if(inputL0){inputL0.required=ativo;inputL0.disabled=!ativo;}if(inputL){inputL.required=!ativo;inputL.disabled=ativo;}if(condLigacao)condLigacao.disabled=ativo;}
-    function atualizarFluencia(){const ativo=chkFluencia&&chkFluencia.checked;if(grupoFluencia)grupoFluencia.style.display=ativo?'block':'none';if(inputPhi){inputPhi.required=ativo;inputPhi.disabled=!ativo;}}
-    function atualizarMomentos(){const ativo=chkMomentos&&chkMomentos.checked;if(grupoMomentoSimples)grupoMomentoSimples.style.display=ativo?'none':'block';if(grupoMomentosExtremidade)grupoMomentosExtremidade.style.display=ativo?'block':'none';if(inputMEd){inputMEd.required=!ativo;inputMEd.disabled=ativo;}if(inputM01){inputM01.required=ativo;inputM01.disabled=!ativo;}if(inputM02){inputM02.required=ativo;inputM02.disabled=!ativo;}}
-    if(chkL0)chkL0.addEventListener('change',atualizarL0); if(chkFluencia)chkFluencia.addEventListener('change',atualizarFluencia); if(chkMomentos)chkMomentos.addEventListener('change',atualizarMomentos); atualizarL0();atualizarFluencia();atualizarMomentos();
-    const limpar=document.getElementById('limparBtn'); if(limpar&&form){limpar.addEventListener('click',function(){['b','h','l','N_Ed','M_Ed','M_01','M_02','c_nom','l0_manual'].forEach(function(nome){const campo=form.querySelector(`[name="${nome}"]`);if(campo)campo.value='';});const betao=form.querySelector('select[name="f_ck"]'),aco=form.querySelector('select[name="f_yk"]'),lig=form.querySelector('select[name="cond_ligacao"]');if(betao)betao.value='25';if(aco)aco.value='500';if(lig)lig.value='encab-artic';if(chkL0)chkL0.checked=false;if(chkFluencia)chkFluencia.checked=false;if(chkMomentos)chkMomentos.checked=false;if(inputPhi)inputPhi.value='0.87';atualizarL0();atualizarFluencia();atualizarMomentos();});}
+    const form = document.getElementById('form-pilar');
+    const limpar = document.getElementById('limparBtn');
+
+    if (limpar && form) {
+        limpar.addEventListener('click', function () {
+            const defaults = {
+                b: '30',
+                h: '40',
+                d: '34',
+                a: '8',
+                N_Ed: '1100',
+                M_Ed: '230',
+                alpha_cc: '1.00'
+            };
+
+            Object.entries(defaults).forEach(function ([nome, valor]) {
+                const campo = form.querySelector(`[name="${nome}"]`);
+                if (campo) campo.value = valor;
+            });
+
+            const betao = form.querySelector('select[name="f_ck"]');
+            const aco = form.querySelector('select[name="f_yk"]');
+            if (betao) betao.value = '25';
+            if (aco) aco.value = '500';
+            form.querySelectorAll('.pdf-action').forEach(function (link) { link.hidden = true; });
+        });
+    }
+});
+
+document.getElementById('form-pilar')?.addEventListener('input', function () {
+    this.querySelectorAll('.pdf-action').forEach(function (link) { link.hidden = true; });
+});
+document.getElementById('form-pilar')?.addEventListener('change', function () {
+    this.querySelectorAll('.pdf-action').forEach(function (link) { link.hidden = true; });
 });
 </script>
 {% endblock %}

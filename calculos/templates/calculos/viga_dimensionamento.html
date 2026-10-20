@@ -1,125 +1,403 @@
 {% extends "calculos/base.html" %}
+{% load calculos_extras %}
 {% load static %}
+{% load l10n %}
 
-{% block title %}Dimensionamento de Vigas{% endblock %}
+{% block title %}Vigas — Dimensionamento e Momento Resistente{% endblock %}
 {% block content %}
 <div class="engineering-page">
-    <div class="page-breadcrumb"><a href="{% url 'pagina_inicial' %}"><i class="fa-solid fa-house"></i> Menu Principal</a><i class="fa-solid fa-chevron-right"></i><span>Dimensionamento de Viga</span></div>
+    <div class="page-breadcrumb"><a href="{% url 'pagina_inicial' %}"><i class="fa-solid fa-house"></i> Menu Principal</a><i class="fa-solid fa-chevron-right"></i><span>Vigas</span></div>
     <header class="engineering-header beam-header">
         <div class="engineering-header-icon"><i class="fa-solid fa-grip-lines"></i></div>
         <div>
-            <h1>Dimensionamento de Viga</h1>
-            <p>Flexão simples em betão armado segundo a NP EN 1992-1-1:2010 (Eurocódigo 2).</p>
+            <h1>Vigas</h1>
+            <p>Dimensionamento de armaduras e cálculo do momento resistente de secções de betão armado.</p>
         </div>
     </header>
 
-    <div class="engineering-workbench results-below-input">
+    <div class="engineering-workbench results-below-input viga-workbench-organizado{% if resultado %} viga-com-resultado{% endif %}">
         <div class="engineering-main-column">
-        <section class="technical-card input-card">
+        <!-- O seletor e cada formulário têm cartões autónomos. Apenas um
+             cartão de dados pode estar visível em cada modo de cálculo. -->
+        <section class="technical-card mode-selector-card" aria-label="Seleção do modo de cálculo">
             <div class="technical-card-heading">
-                <div><span class="eyebrow">Dados de entrada</span><h2>Geometria, materiais e esforço</h2></div>
-                <span class="standard-chip">NP EN 1992-1-1:2010</span>
+                <div><span class="eyebrow">Modo de cálculo</span><h2>Dimensionamento ou resistência da secção</h2></div>
             </div>
-            <form method="post" class="engineering-form">
+            <div class="calculation-mode-selector" role="group" aria-label="Escolher modo de cálculo">
+                <button type="button" class="btn-secundario mode-btn" data-mode="dimensionamento"
+                        aria-controls="card-dimensionamento" aria-pressed="{% if modo_calculo == 'momento_resistente' %}false{% else %}true{% endif %}">
+                    <i class="fa-solid fa-ruler-combined"></i> Dimensionamento da armadura
+                </button>
+                <button type="button" class="btn-secundario mode-btn" data-mode="momento_resistente"
+                        aria-controls="card-momento-resistente" aria-pressed="{% if modo_calculo == 'momento_resistente' %}true{% else %}false{% endif %}">
+                    <i class="fa-solid fa-chart-line"></i> Momento resistente M<sub>Rd</sub>
+                </button>
+            </div>
+        </section>
+
+        <section class="technical-card input-card beam-mode-card" id="card-dimensionamento"
+                 aria-label="Dados para dimensionamento da armadura" {% if modo_calculo == 'momento_resistente' %}hidden{% endif %}>
+            <div class="technical-card-heading compact">
+                <div><span class="eyebrow">Introdução de dados</span><h2>Dimensionamento da armadura</h2></div>
+            </div>
+            <form method="post" class="engineering-form mode-form" id="form-dimensionamento">
                 {% csrf_token %}
-                <div class="field-grid two-columns">
-                    <div class="form-group"><label>Largura da secção <span>b [mm]</span></label><input type="number" name="b" value="{{ input_data.b|default:'300' }}" required min="1"></div>
-                    <div class="form-group"><label>Altura da secção <span>h [mm]</span></label><input type="number" name="h" value="{{ input_data.h|default:'500' }}" required min="1"></div>
-                    <div class="form-group"><label>Classe do Betão</label><select name="f_ck" class="form-control"><option value="20" {% if input_data.f_ck == '20' %}selected{% endif %}>C20/25</option><option value="25" {% if not input_data.f_ck or input_data.f_ck == '25' %}selected{% endif %}>C25/30</option><option value="30" {% if input_data.f_ck == '30' %}selected{% endif %}>C30/37</option><option value="35" {% if input_data.f_ck == '35' %}selected{% endif %}>C35/45</option><option value="40" {% if input_data.f_ck == '40' %}selected{% endif %}>C40/50</option><option value="45" {% if input_data.f_ck == '45' %}selected{% endif %}>C45/55</option><option value="50" {% if input_data.f_ck == '50' %}selected{% endif %}>C50/60</option></select></div>
-                    <div class="form-group"><label>Classe do Aço</label><select name="f_yk" class="form-control"><option value="400" {% if input_data.f_yk == '400' %}selected{% endif %}>A400</option><option value="500" {% if not input_data.f_yk or input_data.f_yk == '500' %}selected{% endif %}>A500</option></select></div>
-                    <div class="form-group"><label>Momento de cálculo <span>M<sub>Ed</sub> [kNm]</span></label><input type="number" step="0.1" name="M_Ed" value="{{ input_data.M_Ed|default:'120' }}" required min="0.1"></div>
-                    <div class="form-group"><label>Recobrimento nominal <span>c<sub>nom</sub> [mm]</span></label><input type="number" name="c_nom" value="{{ input_data.c_nom|default:'30' }}" required min="1"></div>
+                <input type="hidden" name="modo_calculo" value="dimensionamento">
+                <div class="technical-note" style="margin-bottom:18px;">
+                    Introduza a geometria, os materiais e o momento de cálculo para determinar as áreas de armadura longitudinal requeridas, utilizando a altura útil <strong>d</strong>.
                 </div>
-                <div class="form-actions engineering-actions"><button type="submit" class="btn-principal"><i class="fa-solid fa-calculator"></i> Dimensionar</button><button type="button" id="limparBtn" class="btn-secundario"><i class="fa-solid fa-eraser"></i> Limpar</button></div>
+                <div class="form-section-block grouped-inputs">
+                    <div class="section-tab-title"><span>1</span><div><strong>Geometria da secção</strong><small>Dimensões em centímetros (0,40 m = 40 cm) e posição da armadura tracionada</small></div></div>
+                    <div class="field-grid two-columns">
+                        <div class="form-group"><label>Largura da secção <span>b [cm]</span></label><input type="number" step="any" name="b" value="{% if modo_calculo == 'dimensionamento' %}{{ input_data.b|default:'26' }}{% else %}26{% endif %}" required min="0.1"></div>
+                        <div class="form-group"><label>Altura da secção <span>h [cm]</span></label><input type="number" step="any" name="h" value="{% if modo_calculo == 'dimensionamento' %}{{ input_data.h|default:'50' }}{% else %}50{% endif %}" required min="0.1"></div>
+                        <div class="form-group"><label>Altura útil <span>d [cm]</span></label><input type="number" step="any" name="d" value="{% if modo_calculo == 'dimensionamento' %}{{ input_data.d|default:'44' }}{% else %}44{% endif %}" required min="0.1"></div>
+                        <div class="form-group"><label>Posição da armadura superior <span>a′ [cm]</span></label><input type="number" step="any" name="a_superior" value="{% if modo_calculo == 'dimensionamento' %}{{ input_data.a_superior|default:'' }}{% endif %}" min="0.000001" placeholder="Opcional: por defeito, h − d"><small>Distância da face superior ao centro da armadura comprimida, quando existir. Se ficar vazio, adota-se a′ = h − d, como nos exercícios simétricos.</small></div>
+                    </div>
+                </div>
+                <div class="form-section-block grouped-inputs">
+                    <div class="section-tab-title"><span>2</span><div><strong>Materiais</strong><small>Classes resistentes e coeficiente adotado para o betão</small></div></div>
+                    <div class="field-grid two-columns">
+                        <div class="form-group"><label>Classe do betão</label><select name="f_ck" class="form-control"><option value="20" {% if modo_calculo == 'dimensionamento' and input_data.f_ck == '20' %}selected{% endif %}>C20/25</option><option value="25" {% if modo_calculo != 'dimensionamento' or not input_data.f_ck or input_data.f_ck == '25' %}selected{% endif %}>C25/30</option><option value="30" {% if modo_calculo == 'dimensionamento' and input_data.f_ck == '30' %}selected{% endif %}>C30/37</option><option value="35" {% if modo_calculo == 'dimensionamento' and input_data.f_ck == '35' %}selected{% endif %}>C35/45</option><option value="40" {% if modo_calculo == 'dimensionamento' and input_data.f_ck == '40' %}selected{% endif %}>C40/50</option><option value="45" {% if modo_calculo == 'dimensionamento' and input_data.f_ck == '45' %}selected{% endif %}>C45/55</option><option value="50" {% if modo_calculo == 'dimensionamento' and input_data.f_ck == '50' %}selected{% endif %}>C50/60</option></select></div>
+                        <div class="form-group"><label>Classe do aço</label><select name="f_yk" class="form-control"><option value="400" {% if modo_calculo == 'dimensionamento' and input_data.f_yk == '400' %}selected{% endif %}>A400</option><option value="500" {% if modo_calculo != 'dimensionamento' or not input_data.f_yk or input_data.f_yk == '500' %}selected{% endif %}>A500</option></select></div>
+                        <div class="form-group"><label>Coeficiente do betão <span>α<sub>cc</sub></span></label><input type="number" step="any" name="alpha_cc" value="{% if modo_calculo == 'dimensionamento' %}{{ input_data.alpha_cc|default:'0.85' }}{% else %}0.85{% endif %}" required min="0.80" max="1.00"></div>
+                    </div>
+                </div>
+                <div class="form-section-block grouped-inputs">
+                    <div class="section-tab-title"><span>3</span><div><strong>Esforços de cálculo</strong><small>Solicitação de flexão para o dimensionamento</small></div></div>
+                    <div class="field-grid two-columns">
+                        <div class="form-group"><label>Momento de cálculo <span>M<sub>Ed</sub> [kNm]</span></label><input type="number" step="any" name="M_Ed" value="{% if modo_calculo == 'dimensionamento' %}{{ input_data.M_Ed|default:'185' }}{% else %}185{% endif %}" required min="0"></div>
+                    </div>
+                </div>
+                <div class="form-actions engineering-actions"><button type="submit" class="btn-principal"><i class="fa-solid fa-calculator"></i> Dimensionar</button><button type="button" class="btn-secundario limpar-form"><i class="fa-solid fa-eraser"></i> Limpar</button>{% if resultado.calculo_id and resultado.status != 'Erro' and resultado.modo_calculo == 'dimensionamento' %}<a class="report-link report-link-inline pdf-action" href="{% url 'gerar_relatorio_pdf' resultado.calculo_id %}" target="_blank" rel="noopener"><i class="fa-solid fa-file-pdf"></i> Gerar relatório PDF</a>{% endif %}</div>
+            </form>
+        </section>
+
+        <section class="technical-card input-card beam-mode-card" id="card-momento-resistente"
+                 aria-label="Dados para cálculo do momento resistente" {% if modo_calculo != 'momento_resistente' %}hidden{% endif %}>
+            <div class="technical-card-heading compact">
+                <div><span class="eyebrow">Introdução de dados</span><h2>Momento resistente da secção</h2></div>
+            </div>
+            <form method="post" class="engineering-form mode-form" id="form-momento-resistente">
+                {% csrf_token %}
+                <input type="hidden" name="modo_calculo" value="momento_resistente">
+                <div class="technical-note" style="margin-bottom:18px;">
+                    Introduza a geometria resistente e as áreas de armadura existentes. A resistência dos materiais é determinada a partir de <strong>f<sub>ck</sub></strong>, <strong>f<sub>yk</sub></strong> e <strong>α<sub>cc</sub></strong>. A armadura de compressão é opcional.
+                </div>
+                <div class="form-section-block grouped-inputs">
+                    <div class="section-tab-title"><span>1</span><div><strong>Geometria da secção</strong><small>Dimensões e alturas úteis, em centímetros</small></div></div>
+                    <div class="field-grid two-columns">
+                        <div class="form-group"><label>Largura da secção <span>b [cm]</span></label><input type="number" step="any" name="b" value="{% if modo_calculo == 'momento_resistente' %}{{ input_data.b|default:'30' }}{% else %}30{% endif %}" required min="0.1"></div>
+                        <div class="form-group"><label>Altura da secção <span>h [cm]</span></label><input type="number" step="any" name="h" value="{% if modo_calculo == 'momento_resistente' %}{{ input_data.h|default:'56.8' }}{% else %}56.8{% endif %}" required min="0.1"></div>
+                        <div class="form-group"><label>Altura útil <span>d [cm]</span></label><input type="number" step="any" name="d" value="{% if modo_calculo == 'momento_resistente' %}{{ input_data.d|default:'52' }}{% else %}52{% endif %}" required min="0.1"></div>
+                    </div>
+                </div>
+                <div class="form-section-block grouped-inputs">
+                    <div class="section-tab-title"><span>2</span><div><strong>Materiais</strong><small>Propriedades de cálculo determinadas a partir das classes</small></div></div>
+                    <div class="field-grid two-columns">
+                        <div class="form-group"><label>Classe do betão</label><select name="f_ck" class="form-control"><option value="20" {% if modo_calculo == 'momento_resistente' and input_data.f_ck == '20' %}selected{% endif %}>C20/25</option><option value="25" {% if modo_calculo != 'momento_resistente' or not input_data.f_ck or input_data.f_ck == '25' %}selected{% endif %}>C25/30</option><option value="30" {% if modo_calculo == 'momento_resistente' and input_data.f_ck == '30' %}selected{% endif %}>C30/37</option><option value="35" {% if modo_calculo == 'momento_resistente' and input_data.f_ck == '35' %}selected{% endif %}>C35/45</option><option value="40" {% if modo_calculo == 'momento_resistente' and input_data.f_ck == '40' %}selected{% endif %}>C40/50</option><option value="45" {% if modo_calculo == 'momento_resistente' and input_data.f_ck == '45' %}selected{% endif %}>C45/55</option><option value="50" {% if modo_calculo == 'momento_resistente' and input_data.f_ck == '50' %}selected{% endif %}>C50/60</option></select></div>
+                        <div class="form-group"><label>Classe do aço</label><select name="f_yk" class="form-control"><option value="400" {% if modo_calculo == 'momento_resistente' and input_data.f_yk == '400' %}selected{% endif %}>A400</option><option value="500" {% if modo_calculo != 'momento_resistente' or not input_data.f_yk or input_data.f_yk == '500' %}selected{% endif %}>A500</option></select></div>
+                        <div class="form-group"><label>Coeficiente do betão <span>α<sub>cc</sub></span></label><input type="number" step="any" name="alpha_cc" value="{% if modo_calculo == 'momento_resistente' %}{{ input_data.alpha_cc|default:'1.00' }}{% else %}1.00{% endif %}" required min="0.80" max="1.00"></div>
+                    </div>
+                </div>
+                <div class="form-section-block grouped-inputs">
+                    <div class="section-tab-title"><span>3</span><div><strong>Armaduras existentes</strong><small>Áreas das faces tracionada e comprimida, em cm²</small></div></div>
+                    <div class="field-grid two-columns">
+                        <div class="form-group"><label>Área de armadura tracionada (Inferior) <span>A<sub>st</sub> [cm²]</span></label><input type="number" step="any" name="Ast" value="{% if modo_calculo == 'momento_resistente' %}{{ input_data.Ast|default:'14.70' }}{% else %}14.70{% endif %}" required min="0.01"></div>
+                        <div class="form-group"><label>Área de armadura comprimida (Superior) <span>A<sub>sc</sub> [cm²]</span></label><input type="number" step="any" name="Asc" id="mrd-Asc" value="{% if modo_calculo == 'momento_resistente' %}{{ input_data.Asc|default:'0' }}{% else %}0{% endif %}" min="0"><small style="display:block;margin-top:6px;color:#6c7d91;font-size:0.78rem;line-height:1.25;">Use 0 para uma secção simplesmente armada. Confirme as posições Inferior e Superior ao transcrever o exercício.</small></div>
+                        <div class="form-group" id="mrd-a-group"><label>Posição da armadura comprimida (Superior) <span>a′ [cm]</span></label><input type="number" step="any" name="a" id="mrd-a" value="{% if modo_calculo == 'momento_resistente' %}{{ input_data.a|default:'' }}{% endif %}" min="0.01" placeholder="Necessário se Asc > 0"></div>
+                    </div>
+                </div>
+                <div class="form-section-block grouped-inputs">
+                    <div class="section-tab-title"><span>4</span><div><strong>Esforço para verificação</strong><small>Momento atuante opcional; não altera a resistência da secção</small></div></div>
+                    <div class="field-grid two-columns">
+                        <div class="form-group"><label>Momento atuante <span>M<sub>Ed</sub> [kNm]</span></label><input type="number" step="any" name="M_Ed" value="{% if modo_calculo == 'momento_resistente' %}{{ input_data.M_Ed|default:'' }}{% endif %}" min="0" placeholder="Opcional"><small style="display:block;margin-top:6px;color:#6c7d91;font-size:0.78rem;line-height:1.25;">Utilizado apenas para verificar M<sub>Ed</sub> ≤ M<sub>Rd</sub>; não altera o cálculo da capacidade resistente.</small></div>
+                    </div>
+                </div>
+                <div class="form-actions engineering-actions"><button type="submit" class="btn-principal"><i class="fa-solid fa-calculator"></i> Calcular M<sub>Rd</sub></button><button type="button" class="btn-secundario limpar-form"><i class="fa-solid fa-eraser"></i> Limpar</button>{% if resultado.calculo_id and resultado.status != 'Erro' and resultado.modo_calculo == 'momento_resistente' %}<a class="report-link report-link-inline pdf-action" href="{% url 'gerar_relatorio_pdf' resultado.calculo_id %}" target="_blank" rel="noopener"><i class="fa-solid fa-file-pdf"></i> Gerar relatório PDF</a>{% endif %}</div>
             </form>
         </section>
 
         {% if resultado %}
-        <section class="technical-card result-detail-card {% if resultado.status == 'Sucesso' %}result-ok{% else %}result-error{% endif %}">
+        <section class="technical-card result-detail-card calculation-result-block {% if resultado.status == 'Sucesso' %}result-ok{% elif resultado.status == 'Parcial' %}result-partial{% else %}result-error{% endif %}">
             <div class="technical-card-heading compact">
                 <div>
                     <span class="eyebrow">Resultado final</span>
-                    <h2>{% if resultado.status == 'Sucesso' %}Dimensionamento da viga{% else %}Não foi possível concluir o dimensionamento{% endif %}</h2>
+                    <h2>{% if resultado.status == 'Parcial' %}Dimensionamento concluído{% elif resultado.status == 'Sucesso' %}{% if resultado.modo_calculo == 'momento_resistente' %}Momento resistente da viga{% else %}Dimensionamento da viga{% endif %}{% else %}Não foi possível concluir o cálculo{% endif %}</h2>
                 </div>
-                <span class="status-dot"><i class="fa-solid {% if resultado.status == 'Sucesso' %}fa-circle-check{% else %}fa-circle-exclamation{% endif %}"></i></span>
+                <span class="status-dot"><i class="fa-solid {% if resultado.status != 'Erro' %}fa-circle-check{% else %}fa-circle-exclamation{% endif %}"></i></span>
             </div>
             <p class="result-message result-message-large">{{ resultado.mensagem }}</p>
 
             {% if resultado.status == 'Sucesso' %}
+            {% if resultado.modo_calculo == 'momento_resistente' %}
             <div class="result-highlight-box">
-                <span>Armadura de tração a adotar</span>
-                <strong>{{ resultado.combinacao_final }}</strong>
-                <small>A<sub>s</sub> = {{ resultado.As_final_cm2 }} cm²</small>
+                <span>Momento resistente</span>
+                <strong>M<sub>Rd</sub> = {{ resultado.estado_resistente.M_Rd_kNm|num2 }} kNm</strong>
+                <small>Capacidade resistente determinada para as áreas de armadura fornecidas</small>
             </div>
-
-            {% if resultado.tipo_secao == 'armadura_compressao' %}
-            <div class="result-highlight-box secondary-highlight-box">
-                <span>Armadura de compressão a adotar</span>
-                <strong>{{ resultado.combinacao_compressao }}</strong>
-                <small>A<sub>sc</sub> = {{ resultado.Asc_final_cm2 }} cm²</small>
-            </div>
-            {% endif %}
 
             <div class="result-description-list">
-                {% if resultado.M_Rd_kNm %}
-                <div class="result-description-row">
-                    <span class="result-description-label">Momento resistente</span>
-                    <span class="result-description-value">M<sub>Rd</sub> = {{ resultado.M_Rd_kNm }} kNm</span>
-                </div>
-                {% endif %}
-                {% if resultado.xi_final %}
-                <div class="result-description-row">
-                    <span class="result-description-label">Ductilidade da secção</span>
-                    <span class="result-description-value">x/d = {{ resultado.xi_final }}{% if resultado.verificacao_ductilidade %} ≤ 0,45{% endif %}</span>
-                </div>
-                {% endif %}
-            </div>
-
-            {% if resultado.combinacao_mista or resultado.combinacao_unica %}
-            <div class="result-options-block">
-                <strong>Opções de armadura consideradas</strong>
-                {% if resultado.combinacao_mista %}
-                <p><span>Opção mista:</span> {{ resultado.combinacao_mista.combinacao_str }} ({{ resultado.combinacao_mista.As_final_cm2 }} cm²)</p>
-                {% endif %}
-                {% if resultado.combinacao_unica %}
-                <p><span>Diâmetro único:</span> {{ resultado.combinacao_unica.combinacao_str }} ({{ resultado.combinacao_unica.As_final_cm2 }} cm²)</p>
-                {% endif %}
+                <div class="result-description-row"><span class="result-description-label">Modelo resistente</span><span class="result-description-value">{% if resultado.tipo_secao == 'simplesmente_armada' %}Secção simplesmente armada{% else %}Secção duplamente armada{% endif %}</span></div>
+                <div class="result-description-row"><span class="result-description-label">Altura útil</span><span class="result-description-value">d = {{ resultado.entrada.d_cm|num2 }} cm</span></div>
+                <div class="result-description-row"><span class="result-description-label">Eixo neutro</span><span class="result-description-value">X = {{ resultado.estado_resistente.X_cm|num2 }} cm</span></div>
+                <div class="result-description-row"><span class="result-description-label">Braço interno</span><span class="result-description-value">z = {{ resultado.estado_resistente.z_cm|num2 }} cm</span></div>
+                <div class="result-description-row"><span class="result-description-label">Ductilidade</span><span class="result-description-value">X/d = {{ resultado.estado_resistente.xi|num2 }}{% if resultado.verificacoes.verificacao_ductilidade %} ≤ 0,45{% else %} > 0,45 · condição informativa{% endif %}</span></div>
+                {% if not resultado.verificacoes.armadura_maxima_satisfeita %}<div class="result-description-row"><span class="result-description-label">Limite de armadura longitudinal</span><span class="result-description-value">Área de armadura introduzida acima do limite adotado no modelo.</span></div>{% endif %}
+                <div class="result-description-row"><span class="result-description-label">Armadura tracionada</span><span class="result-description-value">A<sub>st</sub> = {{ resultado.entrada.Ast_cm2|num2 }} cm² · {% if resultado.estado_resistente.tracao_em_cedencia %}em cedência{% else %}regime elástico{% endif %}</span></div>
+                {% if resultado.tipo_secao == 'duplamente_armada' %}<div class="result-description-row"><span class="result-description-label">Armadura comprimida</span><span class="result-description-value">A<sub>sc</sub> = {{ resultado.entrada.Asc_cm2|num2 }} cm² · a′ = {{ resultado.entrada.a_cm|num2 }} cm · {% if resultado.estado_resistente.compressao_em_cedencia %}em cedência{% else %}regime elástico{% endif %}</span></div>{% endif %}
+                <div class="result-description-row"><span class="result-description-label">Extensão da armadura tracionada</span><span class="result-description-value">ε<sub>st</sub> = {{ resultado.apresentacao.epsilon_st_permille|num4 }} ‰ · ε<sub>yd</sub> = {{ resultado.apresentacao.epsilon_yd_permille|num4 }} ‰</span></div>
+                {% if resultado.tipo_secao == 'duplamente_armada' %}<div class="result-description-row"><span class="result-description-label">Extensão da armadura comprimida</span><span class="result-description-value">ε<sub>sc</sub> = {{ resultado.apresentacao.epsilon_sc_permille|num4 }} ‰</span></div>{% endif %}
+                <div class="result-description-row"><span class="result-description-label">Equilíbrio axial</span><span class="result-description-value">residual = {{ resultado.estado_resistente.residual_N_kN|num2 }} kN</span></div>
+                {% if resultado.verificacoes.M_Ed_fornecido %}<div class="result-description-row"><span class="result-description-label">Verificação M<sub>Ed</sub> ≤ M<sub>Rd</sub></span><span class="result-description-value">{% if resultado.verificacoes.verificacao_resistente %}Satisfeita{% else %}Não satisfeita{% endif %} · utilização {{ resultado.verificacoes.utilizacao_pct|num2 }}%</span></div>{% endif %}
             </div>
             {% endif %}
+            {% elif resultado.status == 'Parcial' %}
+            <div class="result-highlight-box theoretical-areas-box">
+                <span>Áreas de armadura requeridas</span>
+                <div class="theoretical-areas-values">
+                    <div class="theoretical-area">A<sub>st,req</sub> = {{ resultado.solucao_teorica.Ast_req_cm2|num2 }} cm²</div>
+                    <div class="theoretical-area">A<sub>sc,req</sub> = {{ resultado.solucao_teorica.Asc_req_cm2|num2 }} cm²</div>
+                    <div class="theoretical-area theoretical-area-total">A<sub>s,total</sub> = {{ resultado.solucao_teorica.As_total_req_cm2|num2 }} cm²</div>
+                    <small class="calculo-rounding-note">Total obtido antes do arredondamento das áreas individuais.</small>
+                </div>
+            </div>
+            <div class="result-description-list">
+                <div class="result-description-row"><span class="result-description-label">Modelo da secção</span><span class="result-description-value">{% if resultado.tipo_secao == 'simplesmente_armada' %}Secção simplesmente armada{% else %}Secção duplamente armada{% endif %}</span></div>
+                <div class="result-description-row"><span class="result-description-label">Eixo neutro do dimensionamento</span><span class="result-description-value">X = {{ resultado.solucao_teorica.X_cm|num2 }} cm</span></div>
+                <div class="result-description-row"><span class="result-description-label">Momento limite</span><span class="result-description-value">M<sub>lim</sub> = {{ resultado.limites.M_lim_kNm|num2 }} kNm</span></div>
+                <div class="result-description-row"><span class="result-description-label">Armadura máxima</span><span class="result-description-value">A<sub>s,max</sub> = {{ resultado.limites.As_max_cm2|num2 }} cm²</span></div>
+                
+            </div>
+            {% endif %}
 
-            {% if resultado.calculo_id %}
-            <a href="{% url 'gerar_relatorio_pdf' resultado.calculo_id %}" target="_blank" class="report-link report-link-inline"><i class="fa-solid fa-file-pdf"></i> Gerar relatório PDF</a>
+            {% if resultado.status != 'Erro' and resultado.quadro_verificacoes %}
+            <div class="result-checks-panel">
+                <h3>Verificações do cálculo</h3>
+                <div class="result-description-list">
+                    {% for item in resultado.quadro_verificacoes %}
+                    <div class="result-description-row result-check-row">
+                        <span class="result-description-label">{{ item.titulo }}{% if item.formula %}<small class="check-formula">{{ item.formula }}</small>{% endif %}</span>
+                        <span class="result-description-value">
+                            <span class="check-comparison">{{ item.comparacao }}</span>
+                            <strong class="check-state {% if item.satisfaz == True %}check-pass{% elif item.satisfaz == False %}check-fail{% else %}check-neutral{% endif %}">{{ item.estado }}</strong>
+                            {% if item.observacao %}<small class="check-note">{{ item.observacao }}</small>{% endif %}
+                        </span>
+                    </div>
+                    {% endfor %}
+                </div>
+            </div>
             {% endif %}
-            {% endif %}
+
         </section>
         {% endif %}
         </div>
 
         <aside class="engineering-sidebar-panel">
-            {% if not resultado %}
-                <section class="technical-card guidance-card">
+            <section id="beam-guidance-card" class="technical-card guidance-card"{% if resultado %} style="display:none;"{% endif %}>
+                <div id="guidance-dimensionamento">
                     <div class="guidance-icon"><i class="fa-solid fa-ruler-combined"></i></div>
-                    <h2>Dimensionamento de viga</h2>
-                    <p>Introduza os dados da secção e o momento de cálculo. A aplicação determina a armadura longitudinal e verifica os critérios resistentes implementados.</p>
-                    <ul class="guidance-list"><li><i class="fa-solid fa-check"></i> Classes de betão até C50/60</li><li><i class="fa-solid fa-check"></i> Aços A400 e A500</li><li><i class="fa-solid fa-check"></i> Relatório PDF e representação SVG</li></ul>
-                </section>
-            {% endif %}
+                    <h2>Viga em flexão simples</h2>
+                    <p>Dimensionamento de uma secção retangular em flexão simples, com determinação das áreas de armadura longitudinal requeridas.</p>
+                    <ul class="guidance-list">
+                        <li><i class="fa-solid fa-check"></i> Classes de betão até C50/60</li>
+                        <li><i class="fa-solid fa-check"></i> Aços A400 e A500</li>
+                        <li><i class="fa-solid fa-check"></i> Áreas de armadura tracionada e comprimida requeridas</li>
+                        <li><i class="fa-solid fa-check"></i> Memória de cálculo conforme exercícios de referência</li>
+                    </ul>
+                </div>
 
-            {% if resultado.status == 'Sucesso' and resultado.desenho_svg %}
-            <section class="technical-card section-card"><div class="technical-card-heading compact"><div><span class="eyebrow">Secção e armaduras</span><h2>Representação gráfica</h2></div></div><div id="desenho-container" class="section-preview">{{ resultado.desenho_svg|safe }}</div>{% if resultado.tipo_secao == 'simplesmente_armada' %}<p class="technical-note">Os varões superiores são armadura construtiva de montagem e não são contabilizados na resistência principal à flexão.</p>{% elif resultado.tipo_secao == 'armadura_compressao' %}<p class="technical-note">Inferior: {{ resultado.combinacao_final }} · Superior: {{ resultado.combinacao_compressao }}</p>{% endif %}<button class="btn-secundario compact-btn" type="button" onclick="exportarSVG('desenho-container','desenho_viga.svg')"><i class="fa-solid fa-file-image"></i> Exportar SVG</button></section>
-            {% endif %}
+                <div id="guidance-momento-resistente" style="display:none;">
+                    <div class="guidance-icon"><i class="fa-solid fa-chart-line"></i></div>
+                    <h2>Momento resistente da secção</h2>
+                    <p>Determinação da capacidade resistente de uma secção retangular a partir das armaduras existentes e da compatibilidade de deformações.</p>
+                    <ul class="guidance-list">
+                        <li><i class="fa-solid fa-check"></i> Secções simplesmente e duplamente armadas</li>
+                        <li><i class="fa-solid fa-check"></i> Cedência de cada armadura avaliada separadamente</li>
+                        <li><i class="fa-solid fa-check"></i> Limite de ductilidade apresentado como verificação informativa</li>
+                        <li><i class="fa-solid fa-check"></i> Verificação opcional M<sub>Ed</sub> ≤ M<sub>Rd</sub></li>
+                    </ul>
+                </div>
+            </section>
+
         </aside>
     </div>
 
-    {% if resultado.status == 'Sucesso' and resultado.graficos_materiais_svg %}<section class="technical-card full-width-card"><div class="technical-card-heading"><div><span class="eyebrow">Estado limite resistente</span><h2>Betão e aço</h2></div><button type="button" class="btn-secundario compact-btn" onclick="exportarSVG('graficos-materiais-container','graficos_materiais_viga.svg')"><i class="fa-solid fa-file-image"></i> Exportar SVG</button></div><div id="graficos-materiais-container" class="materials-visual">{{ resultado.graficos_materiais_svg|safe }}</div></section>{% endif %}
 
-    {% if resultado.status == 'Sucesso' and resultado.passos %}<section class="technical-card full-width-card calculation-card"><div class="technical-card-heading"><div><span class="eyebrow">Memória de cálculo</span><h2>Cálculo detalhado</h2></div><span class="standard-chip">Passo a passo</span></div><ol class="calculation-steps">{% for passo in resultado.passos %}<li><div class="step-index">{{ forloop.counter }}</div><div class="step-body"><strong>{{ passo.titulo }}</strong>{% if passo.formula %}<div class="formula-line">\( {{ passo.formula }} \)</div>{% endif %}<div class="calculation-line">{{ passo.calculo|safe }}</div></div></li>{% endfor %}</ol></section>{% endif %}
+    {% if resultado.secao_deformacoes_svg %}
+    <section class="technical-card full-width-card calculation-result-block">
+        <div class="technical-card-heading">
+            <div><span class="eyebrow">Secção e compatibilidade</span><h2>Secção transversal e diagrama de deformações</h2></div>
+            <button class="btn-secundario compact-btn" type="button" onclick="exportarSVG('viga-secao-deformacoes','secao_deformacoes_viga.svg')"><i class="fa-solid fa-file-image"></i> Exportar SVG</button>
+        </div>
+        <div id="viga-secao-deformacoes" class="secao-deformacoes-unificada">{{ resultado.secao_deformacoes_svg|safe }}</div>
+        {% if resultado.status == 'Parcial' %}
+        <p class="technical-note">As áreas de armadura indicadas correspondem aos valores requeridos pelo dimensionamento da secção.</p>
+        {% elif resultado.modo_calculo == 'momento_resistente' %}
+        <p class="technical-note">Áreas existentes representadas esquematicamente, sem presumir diâmetros ou número de varões.</p>
+        {% endif %}
+    </section>
+    {% endif %}
+
+    {% if resultado.status != 'Erro' and resultado.diagrama_tensoes_svg %}
+    <section class="technical-card full-width-card calculation-result-block" data-grafico="tensoes">
+        <div class="technical-card-heading">
+            <div><span class="eyebrow">Estado resistente</span><h2>{% if resultado.status == 'Parcial' %}Tensões do dimensionamento{% else %}Diagrama de tensões{% endif %}</h2></div>
+            <button class="btn-secundario compact-btn" type="button" onclick="exportarSVG('tensoes-viga-container','tensoes_viga.svg')"><i class="fa-solid fa-file-image"></i> Exportar SVG</button>
+        </div>
+        <div id="tensoes-viga-container" class="materials-visual">{{ resultado.diagrama_tensoes_svg|safe }}</div>
+    </section>
+    {% endif %}
+
+    {% if resultado.status != 'Erro' and resultado.diagrama_forcas_svg %}
+    <section class="technical-card full-width-card calculation-result-block" data-grafico="forcas">
+        <div class="technical-card-heading">
+            <div><span class="eyebrow">Equilíbrio</span><h2>{% if resultado.status == 'Parcial' %}Forças internas do dimensionamento{% else %}Forças internas da secção resistente{% endif %}</h2></div>
+            <button class="btn-secundario compact-btn" type="button" onclick="exportarSVG('forcas-viga-container','forcas_viga.svg')"><i class="fa-solid fa-file-image"></i> Exportar SVG</button>
+        </div>
+        <div id="forcas-viga-container" class="materials-visual">{{ resultado.diagrama_forcas_svg|safe }}</div>
+        {% if resultado.status == 'Parcial' %}
+        <p class="technical-note">Forças internas correspondentes às áreas de armadura requeridas.</p>
+        {% else %}
+        <p class="technical-note">Forças correspondentes à secção com armaduras efetivamente fornecidas e reequilibrada.</p>
+        {% endif %}
+    </section>
+    {% endif %}
+
+    {% if resultado.status != 'Erro' and resultado.graficos_materiais_svg %}
+    <section class="technical-card full-width-card calculation-result-block" data-grafico="materiais">
+        <div class="technical-card-heading">
+            <div><span class="eyebrow">Estado limite resistente</span><h2>Betão e aço</h2></div>
+            <button type="button" class="btn-secundario compact-btn" onclick="exportarSVG('graficos-materiais-container','graficos_materiais_viga.svg')"><i class="fa-solid fa-file-image"></i> Exportar SVG</button>
+        </div>
+        <div id="graficos-materiais-container" class="materials-visual">{{ resultado.graficos_materiais_svg|safe }}</div>
+    </section>
+    {% endif %}
+
+    {% if resultado.status != 'Erro' and resultado.passos %}<section class="technical-card full-width-card calculation-card calculation-result-block"><div class="technical-card-heading"><div><span class="eyebrow">Memória de cálculo</span><h2>Cálculo detalhado</h2></div><span class="standard-chip">Passo a passo</span></div><ol class="calculation-steps">{% for passo in resultado.passos %}<li><div class="step-index">{{ forloop.counter }}</div><div class="step-body"><strong>{{ passo.titulo }}</strong>{% if passo.formula %}<div class="formula-line">\( {{ passo.formula|normalizar_latex_memoria }} \)</div>{% endif %}<div class="calculation-line">{{ passo.calculo|safe }}</div></div></li>{% endfor %}</ol></section>{% endif %}
 </div>
 {% endblock %}
 
 {% block scripts %}
 <script>
 function exportarSVG(containerId, filename) { const container=document.getElementById(containerId); if(!container)return; const svgElement=container.querySelector('svg'); if(!svgElement)return; const serializer=new XMLSerializer(); let source=serializer.serializeToString(svgElement); if(!source.match(/^<svg[^>]+xmlns=/)){source=source.replace(/^<svg/,'<svg xmlns="http://www.w3.org/2000/svg"');} const blob=new Blob([source],{type:'image/svg+xml;charset=utf-8'}); const url=URL.createObjectURL(blob); const link=document.createElement('a'); link.href=url; link.download=filename; document.body.appendChild(link); link.click(); document.body.removeChild(link); URL.revokeObjectURL(url); }
-document.addEventListener('DOMContentLoaded',function(){ const limpar=document.getElementById('limparBtn'); if(limpar){ limpar.addEventListener('click',function(){ const form=this.closest('form'); form.querySelector('input[name="b"]').value=''; form.querySelector('input[name="h"]').value=''; form.querySelector('input[name="M_Ed"]').value=''; form.querySelector('input[name="c_nom"]').value=''; form.querySelector('select[name="f_ck"]').value='25'; form.querySelector('select[name="f_yk"]').value='500'; }); }});
+
+document.addEventListener('DOMContentLoaded', function () {
+    const modeFromServer = '{{ modo_calculo|default:"dimensionamento" }}';
+    const forms = {
+        dimensionamento: document.getElementById('form-dimensionamento'),
+        momento_resistente: document.getElementById('form-momento-resistente')
+    };
+    const cards = {
+        dimensionamento: document.getElementById('card-dimensionamento'),
+        momento_resistente: document.getElementById('card-momento-resistente')
+    };
+    const buttons = Array.from(document.querySelectorAll('.mode-btn'));
+    const resultBlocks = Array.from(document.querySelectorAll('.calculation-result-block'));
+    const guidanceCard = document.getElementById('beam-guidance-card');
+    const guidanceDimensionamento = document.getElementById('guidance-dimensionamento');
+    const guidanceMomentoResistente = document.getElementById('guidance-momento-resistente');
+    const mrdAsc = document.getElementById('mrd-Asc');
+    const mrdAGroup = document.getElementById('mrd-a-group');
+    const mrdA = document.getElementById('mrd-a');
+
+    function atualizarCampoArmaduraComprimida() {
+        if (!mrdAsc || !mrdAGroup || !mrdA) return;
+        const asc = Number.parseFloat(mrdAsc.value || '0');
+        const mostrar = Number.isFinite(asc) && asc > 0;
+        mrdAGroup.style.display = mostrar ? '' : 'none';
+        mrdA.required = mostrar;
+        if (!mostrar) {
+            mrdA.value = '';
+        }
+    }
+
+    if (mrdAsc) {
+        mrdAsc.addEventListener('input', atualizarCampoArmaduraComprimida);
+    }
+    atualizarCampoArmaduraComprimida();
+
+    let activeMode = modeFromServer === 'momento_resistente'
+        ? 'momento_resistente'
+        : 'dimensionamento';
+
+    function limparResultadosApresentados() {
+        resultBlocks.forEach(element => {
+            element.style.display = 'none';
+        });
+
+        if (guidanceCard) {
+            guidanceCard.style.display = '';
+        }
+    }
+
+    function atualizarCartaoInformativo(mode) {
+        if (guidanceDimensionamento) {
+            guidanceDimensionamento.style.display = mode === 'dimensionamento' ? '' : 'none';
+        }
+
+        if (guidanceMomentoResistente) {
+            guidanceMomentoResistente.style.display = mode === 'momento_resistente' ? '' : 'none';
+        }
+    }
+
+    function activateMode(mode, limparResultados = false) {
+        if (limparResultados && mode !== activeMode) {
+            limparResultadosApresentados();
+        }
+
+        atualizarCartaoInformativo(mode);
+        if (mode === 'momento_resistente') {
+            atualizarCampoArmaduraComprimida();
+        }
+
+        // Alternar o atributo hidden dos cartões, em vez de style.display nos
+        // formulários, evita conflitos com regras CSS de apresentação.
+        Object.entries(cards).forEach(([key, card]) => {
+            if (!card) return;
+            const mostrar = key === mode;
+            card.hidden = !mostrar;
+            card.setAttribute('aria-hidden', String(!mostrar));
+        });
+
+        buttons.forEach(btn => {
+            const active = btn.dataset.mode === mode;
+            btn.classList.toggle('btn-principal', active);
+            btn.classList.toggle('btn-secundario', !active);
+            btn.setAttribute('aria-pressed', String(active));
+        });
+
+        activeMode = mode;
+    }
+
+    buttons.forEach(btn => {
+        btn.addEventListener('click', function () {
+            activateMode(btn.dataset.mode, true);
+        });
+    });
+
+    // Na abertura/recarregamento da página, preserva o resultado acabado de calcular.
+    activateMode(activeMode, false);
+
+    document.querySelectorAll('.limpar-form').forEach(button => {
+        button.addEventListener('click', function () {
+            const form = this.closest('form');
+            if (!form) return;
+            form.querySelectorAll('input[type="number"]').forEach(input => {
+                input.value = input.dataset.referenceValue ?? '';
+            });
+        });
+    });
+
+    // A exportação do PDF é desativada quando os dados mudam.
+    Object.values(forms).forEach(function (form) {
+        if (!form) return;
+        ['input', 'change'].forEach(function (evento) {
+            form.addEventListener(evento, function () {
+                form.querySelectorAll('.pdf-action').forEach(function (link) { link.hidden = true; });
+            });
+        });
+    });
+});
 </script>
 {% endblock %}

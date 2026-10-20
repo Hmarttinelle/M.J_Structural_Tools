@@ -1,44 +1,200 @@
 {% extends "calculos/base.html" %}
+{% load calculos_extras %}
 {% load static %}
 {% block title %}Histórico de Cálculos{% endblock %}
 {% block content %}
 <div class="engineering-page history-page-modern">
-    <div class="page-breadcrumb"><a href="{% url 'pagina_inicial' %}"><i class="fa-solid fa-house"></i> Menu Principal</a><i class="fa-solid fa-chevron-right"></i><span>Histórico de Cálculos</span></div>
-    <header class="engineering-header history-header-modern"><div class="engineering-header-icon"><i class="fa-solid fa-clock-rotate-left"></i></div><div><h1>Histórico de Cálculos</h1><p>Consulte e organize os dimensionamentos guardados na aplicação.</p></div></header>
+    <div class="page-breadcrumb">
+        <a href="{% url 'pagina_inicial' %}"><i class="fa-solid fa-house"></i> Menu Principal</a>
+        <i class="fa-solid fa-chevron-right"></i><span>Histórico de Cálculos</span>
+    </div>
+
+    <header class="engineering-header history-header-modern">
+        <div class="engineering-header-icon"><i class="fa-solid fa-clock-rotate-left"></i></div>
+        <div>
+            <h1>Histórico de Cálculos</h1>
+            <p>Consulte e organize os dimensionamentos e verificações resistentes guardados na aplicação.</p>
+        </div>
+    </header>
+
+    {% if messages %}
+    <div class="history-feedback" role="status" aria-live="polite">
+        {% for message in messages %}
+        <p class="history-feedback-message">{{ message }}</p>
+        {% endfor %}
+    </div>
+    {% endif %}
 
     {% if calculos %}
     <section class="technical-card history-card-modern">
+        <form id="history-delete-form" method="post" action="{% url 'historico_delete_selected' %}">
+            {% csrf_token %}
+        </form>
         <div class="history-toolbar-modern">
             <div class="history-filters" role="group" aria-label="Filtrar por elemento">
                 <button type="button" class="history-filter active" data-filter="all">Todos</button>
                 <button type="button" class="history-filter" data-filter="Viga">Vigas</button>
                 <button type="button" class="history-filter" data-filter="Pilar">Pilares</button>
             </div>
-            <div class="history-search"><i class="fa-solid fa-magnifying-glass"></i><input type="search" id="history-search" placeholder="Pesquisar cálculos..." aria-label="Pesquisar cálculos"></div>
-            <button type="button" id="bulk-delete" class="bulk-delete-btn" disabled><i class="fa-solid fa-trash-can"></i> Eliminar <span id="selected-count">0</span></button>
+
+            <div class="history-search">
+                <i class="fa-solid fa-magnifying-glass"></i>
+                <input type="search" id="history-search" placeholder="Pesquisar cálculos..." aria-label="Pesquisar cálculos">
+            </div>
+
+            <button type="submit" form="history-delete-form" id="bulk-delete" class="bulk-delete-btn" disabled>
+                <i class="fa-solid fa-trash-can"></i> Eliminar <span id="selected-count">0</span>
+            </button>
         </div>
-        <form id="csrf-helper" style="display:none;">{% csrf_token %}</form>
+
         <div class="history-table-wrap">
             <table class="history-table modern-table">
-                <thead><tr><th class="check-col"><input type="checkbox" id="select-all" class="history-check" aria-label="Selecionar todos"></th><th>Tipo</th><th>Data e hora</th><th>Dimensões / dados principais</th><th>Resultado</th><th>Ações</th></tr></thead>
+                <thead>
+                    <tr>
+                        <th class="check-col"><input type="checkbox" id="select-all" class="history-check" aria-label="Selecionar todos"></th>
+                        <th>Tipo</th>
+                        <th>Data e hora</th>
+                        <th>Dimensões / dados principais</th>
+                        <th>Resultado</th>
+                        <th>Ações</th>
+                    </tr>
+                </thead>
                 <tbody>
                     {% for calculo in calculos %}
-                    <tr class="history-row" data-element="{{ calculo.elemento }}" data-search="{{ calculo.elemento }} {{ calculo.timestamp|date:'d/m/Y H:i' }} {{ calculo.input_data.b }} {{ calculo.input_data.h }} {{ calculo.input_data.M_Ed }} {{ calculo.input_data.N_Ed }} {{ calculo.resultado_final.combinacao_final }}">
-                        <td><input type="checkbox" class="history-check row-check" value="{{ calculo.id }}" data-delete-url="{% url 'historico_delete' calculo.id %}" aria-label="Selecionar cálculo {{ calculo.id }}"></td>
-                        <td>{% if calculo.elemento == 'Viga' %}<span class="element-badge badge-viga"><i class="fa-solid fa-grip-lines"></i> Viga</span>{% elif calculo.elemento == 'Pilar' %}<span class="element-badge badge-pilar"><i class="fa-solid fa-i-cursor"></i> Pilar</span>{% endif %}</td>
-                        <td class="date-cell"><strong>{{ calculo.timestamp|date:"d/m/Y" }}</strong><small>{{ calculo.timestamp|date:"H:i" }}</small></td>
-                        <td><div class="history-primary-data">{% if calculo.input_data.b and calculo.input_data.h %}<strong>{{ calculo.input_data.b }} × {{ calculo.input_data.h }} mm</strong>{% endif %}{% if calculo.elemento == 'Viga' %}<span>M<sub>Ed</sub> = {{ calculo.input_data.M_Ed }} kNm</span>{% elif calculo.elemento == 'Pilar' %}<span>N<sub>Ed</sub> = {{ calculo.input_data.N_Ed }} kN{% if calculo.input_data.M_Ed %} · M<sub>Ed</sub> = {{ calculo.input_data.M_Ed }} kNm{% endif %}</span>{% endif %}</div></td>
-                        <td>{% if calculo.resultado_final.combinacao_final %}<div class="history-result"><strong>{{ calculo.resultado_final.combinacao_final }}</strong>{% if calculo.resultado_final.As_final_cm2 %}<span>A<sub>s</sub> = {{ calculo.resultado_final.As_final_cm2 }} cm²</span>{% endif %}</div>{% else %}<span>—</span>{% endif %}</td>
-                        <td class="history-actions"><a href="{% url 'historico_detalhe' calculo.id %}" class="icon-action" title="Ver detalhes"><i class="fa-regular fa-eye"></i></a><a href="{% url 'gerar_relatorio_pdf' calculo.id %}" target="_blank" class="icon-action pdf" title="Gerar PDF"><i class="fa-regular fa-file-pdf"></i></a></td>
+                    <tr
+                        class="history-row"
+                        data-element="{{ calculo.elemento }}"
+                        data-search="{{ calculo.elemento }} {{ calculo.input_data.modo_calculo }} {{ calculo.timestamp|date:'d/m/Y H:i' }} {{ calculo.input_data.b|num2 }} {{ calculo.input_data.h|num2 }} {{ calculo.input_data.M_Ed|num2 }} {{ calculo.input_data.N_Ed }} {{ calculo.input_data.As }} {{ calculo.input_data.Ast|num2 }} {{ calculo.input_data.Asc|num2 }} {{ calculo.resultado_final.estado_resistente.M_Rd_kNm }} {{ calculo.resultado_final.verificacao_final.M_Rd_kNm }} {{ calculo.resultado_final.armaduras_fornecidas.tracao.combinacao_str }} {{ calculo.resultado_final.estado_resistente.xi }}"
+                    >
+                        <td>
+                            <input type="checkbox" form="history-delete-form" class="history-check row-check" name="calculo_ids" value="{{ calculo.id }}"
+                                   data-delete-url="{% url 'historico_delete' calculo.id %}"
+                                   aria-label="Selecionar cálculo {{ calculo.id }}">
+                        </td>
+
+                        <td>
+                            {% if calculo.elemento == 'Viga' %}
+                                {% if calculo.resultado_final.modo_calculo == 'momento_resistente' %}
+                                    <span class="element-badge badge-viga">
+                                        <i class="fa-solid fa-chart-line"></i> Viga · M<sub>Rd</sub>
+                                    </span>
+                                {% else %}
+                                    <span class="element-badge badge-viga">
+                                        <i class="fa-solid fa-grip-lines"></i> Viga · {% if calculo.resultado_final.status == 'Parcial' %}Dimensionamento{% else %}Dimensionamento verificado{% endif %}
+                                    </span>
+                                {% endif %}
+                            {% elif calculo.elemento == 'Pilar' %}
+                                <span class="element-badge badge-pilar">
+                                    <i class="fa-solid fa-i-cursor"></i> Pilar{% if calculo.resultado_final.status == 'Parcial' %} · Dimensionamento{% endif %}
+                                </span>
+                            {% endif %}
+                        </td>
+
+                        <td class="date-cell">
+                            <strong>{{ calculo.timestamp|date:"d/m/Y" }}</strong>
+                            <small>{{ calculo.timestamp|date:"H:i" }}</small>
+                        </td>
+
+                        <td>
+                            <div class="history-primary-data">
+                                {% if calculo.input_data.b and calculo.input_data.h %}
+                                    <strong>{{ calculo.input_data.b|num2 }} × {{ calculo.input_data.h|num2 }} cm</strong>
+                                {% endif %}
+
+                                {% if calculo.elemento == 'Viga' %}
+                                    {% if calculo.resultado_final.modo_calculo == 'momento_resistente' %}
+                                        <span>A<sub>st</sub> = {{ calculo.input_data.Ast|num2 }} cm²</span>
+                                        {% if calculo.resultado_final.entrada.Asc_cm2 > 0 %}<span>A<sub>sc</sub> = {{ calculo.input_data.Asc|num2 }} cm²</span>{% endif %}
+                                        {% if calculo.input_data.M_Ed %}
+                                            <span>M<sub>Ed</sub> = {{ calculo.input_data.M_Ed|num2 }} kNm</span>
+                                        {% else %}
+                                            <span>M<sub>Ed</sub> não fornecido</span>
+                                        {% endif %}
+                                    {% else %}
+                                        <span>M<sub>Ed</sub> = {{ calculo.input_data.M_Ed|num2 }} kNm</span>
+                                    {% endif %}
+                                {% elif calculo.elemento == 'Pilar' %}
+                                    <span>
+                                        N<sub>Ed</sub> = {{ calculo.input_data.N_Ed }} kN
+                                        {% if calculo.input_data.M_Ed %}
+                                            · M<sub>Ed</sub> = {{ calculo.input_data.M_Ed|num2 }} kNm
+                                        {% endif %}
+                                    </span>
+                                {% endif %}
+                            </div>
+                        </td>
+
+                        <td>
+                            {% if calculo.elemento == 'Viga' and calculo.resultado_final.modo_calculo == 'momento_resistente' %}
+                                <div class="history-result">
+                                    <strong>M<sub>Rd</sub> = {{ calculo.resultado_final.estado_resistente.M_Rd_kNm|num2 }} kNm</strong>
+                                    <span>X/d = {{ calculo.resultado_final.estado_resistente.xi|num2 }}</span>
+                                </div>
+                            {% elif calculo.elemento == 'Viga' and calculo.resultado_final.status == 'Parcial' %}
+                                <div class="history-result">
+                                    <strong>Áreas de armadura requeridas</strong>
+                                    <span>A<sub>st,req</sub> = {{ calculo.resultado_final.solucao_teorica.Ast_req_cm2|num2 }} cm²</span>
+                                    <span>A<sub>sc,req</sub> = {{ calculo.resultado_final.solucao_teorica.Asc_req_cm2|num2 }} cm²</span>
+                                    <span>Áreas requeridas calculadas</span>
+                                </div>
+                            {% elif calculo.elemento == 'Viga' %}
+                                <div class="history-result">
+                                    <strong>{{ calculo.resultado_final.armaduras_fornecidas.tracao.combinacao_str }}</strong>
+                                    <span>A<sub>st</sub> = {{ calculo.resultado_final.armaduras_fornecidas.Ast_prov_cm2|num2 }} cm²</span>
+                                    <span>M<sub>Rd</sub> = {{ calculo.resultado_final.verificacao_final.M_Rd_kNm|num2 }} kNm</span>
+                                </div>
+                            {% elif calculo.elemento == 'Pilar' and calculo.resultado_final.status == 'Parcial' %}
+                                <div class="history-result">
+                                    <strong>Áreas de armadura requeridas</strong>
+                                    <span>A<sub>sc,req</sub> = {{ calculo.resultado_final.solucao_teorica.Asc_req_cm2|num2 }} cm²</span>
+                                    <span>A<sub>st,req</sub> = {{ calculo.resultado_final.solucao_teorica.Ast_req_cm2|num2 }} cm²</span>
+                                    <span>Áreas requeridas calculadas</span>
+                                </div>
+                            {% elif calculo.elemento == 'Pilar' and calculo.resultado_final.tipo_calculo == 'flexao_composta_com_compressao' %}
+                                <div class="history-result">
+                                    <strong>{{ calculo.resultado_final.armaduras.face_comprimida.combinacao_str }} / {{ calculo.resultado_final.armaduras.face_oposta.combinacao_str }}</strong>
+                                    <span>M<sub>Rd</sub> = {{ calculo.resultado_final.verificacao_resistente.M_Rd_kNm|num2 }} kNm</span>
+                                </div>
+                            {% elif calculo.resultado_final.combinacao_final %}
+                                <div class="history-result">
+                                    <strong>{{ calculo.resultado_final.combinacao_final }}</strong>
+                                    {% if calculo.resultado_final.As_final_cm2 %}
+                                        <span>A<sub>s</sub> = {{ calculo.resultado_final.As_final_cm2 }} cm²</span>
+                                    {% endif %}
+                                </div>
+                            {% else %}
+                                <span>—</span>
+                            {% endif %}
+                        </td>
+
+                        <td class="history-actions">
+                            <a href="{% url 'historico_detalhe' calculo.id %}" class="icon-action" title="Ver detalhes">
+                                <i class="fa-regular fa-eye"></i>
+                            </a>
+                            <a href="{% url 'gerar_relatorio_pdf' calculo.id %}" target="_blank" class="icon-action pdf" title="Gerar PDF">
+                                <i class="fa-regular fa-file-pdf"></i>
+                            </a>
+                            <a href="{% url 'gerar_relatorio_pdf' calculo.id %}?download=1" class="icon-action pdf" title="Guardar PDF com nome e ID" aria-label="Guardar relatório PDF do registo {{ calculo.id }}">
+                                <i class="fa-solid fa-download"></i>
+                            </a>
+                        </td>
                     </tr>
                     {% endfor %}
                 </tbody>
             </table>
         </div>
-        <div class="history-footer"><span id="history-count">A mostrar {{ calculos|length }} registo{{ calculos|length|pluralize }}</span></div>
+
+        <div class="history-footer">
+            <span id="history-count">A mostrar {{ calculos|length }} registo{{ calculos|length|pluralize }}</span>
+        </div>
     </section>
     {% else %}
-    <section class="technical-card empty-state"><div class="guidance-icon"><i class="fa-regular fa-folder-open"></i></div><h2>Sem cálculos guardados</h2><p>Os dimensionamentos efetuados em Viga ou Pilar aparecerão aqui automaticamente.</p><a href="{% url 'pagina_inicial' %}" class="btn-principal">Voltar ao menu principal</a></section>
+    <section class="technical-card empty-state">
+        <div class="guidance-icon"><i class="fa-regular fa-folder-open"></i></div>
+        <h2>Sem cálculos guardados</h2>
+        <p>Os dimensionamentos e verificações resistentes efetuados em Viga ou Pilar aparecerão aqui automaticamente.</p>
+        <a href="{% url 'pagina_inicial' %}" class="btn-principal">Voltar ao menu principal</a>
+    </section>
     {% endif %}
 </div>
 {% endblock %}
@@ -50,8 +206,21 @@
  let activeFilter='all';
  function refreshSelection(){if(!bulkBtn)return;const selected=checks.filter(c=>c.checked&&c.closest('tr').style.display!=='none');if(countEl)countEl.textContent=selected.length;bulkBtn.disabled=selected.length===0;if(selectAll){const visible=checks.filter(c=>c.closest('tr').style.display!=='none');selectAll.checked=visible.length>0&&visible.every(c=>c.checked);selectAll.indeterminate=visible.some(c=>c.checked)&&!visible.every(c=>c.checked);}}
  function applyFilters(){const q=(search?.value||'').toLowerCase().trim();let visible=0;rows.forEach(row=>{const okType=activeFilter==='all'||row.dataset.element===activeFilter;const okSearch=!q||(row.dataset.search||'').toLowerCase().includes(q);const show=okType&&okSearch;row.style.display=show?'':'none';if(show)visible++;});if(historyCount)historyCount.textContent=`A mostrar ${visible} registo${visible===1?'':'s'}`;refreshSelection();}
- filters.forEach(btn=>btn.addEventListener('click',()=>{filters.forEach(b=>b.classList.remove('active'));btn.classList.add('active');activeFilter=btn.dataset.filter;applyFilters();})); if(search)search.addEventListener('input',applyFilters); checks.forEach(c=>c.addEventListener('change',refreshSelection)); if(selectAll)selectAll.addEventListener('change',()=>{checks.filter(c=>c.closest('tr').style.display!=='none').forEach(c=>c.checked=selectAll.checked);refreshSelection();});
- if(bulkBtn)bulkBtn.addEventListener('click',async function(){const selected=checks.filter(c=>c.checked&&c.closest('tr').style.display!=='none');if(!selected.length||!confirm(`Eliminar ${selected.length} registo(s) selecionado(s)?`))return;const csrf=document.querySelector('#csrf-helper input[name="csrfmiddlewaretoken"]')?.value;bulkBtn.disabled=true;try{for(const checkbox of selected){const response=await fetch(checkbox.dataset.deleteUrl,{method:'POST',headers:csrf?{'X-CSRFToken':csrf}:{},credentials:'same-origin'});if(!response.ok)throw new Error('Falha ao eliminar um dos registos.');}window.location.reload();}catch(error){alert(error.message||'Não foi possível eliminar os registos selecionados.');refreshSelection();}});
+ filters.forEach(btn=>btn.addEventListener('click',()=>{filters.forEach(b=>b.classList.remove('active'));btn.classList.add('active');activeFilter=btn.dataset.filter;applyFilters();}));
+ if(search)search.addEventListener('input',applyFilters);
+ checks.forEach(c=>c.addEventListener('change',refreshSelection));
+ if(selectAll)selectAll.addEventListener('change',()=>{checks.filter(c=>c.closest('tr').style.display!=='none').forEach(c=>c.checked=selectAll.checked);refreshSelection();});
+ const deleteForm=document.getElementById('history-delete-form');
+ if(deleteForm)deleteForm.addEventListener('submit',function(event){
+   const selected=checks.filter(c=>c.checked&&c.closest('tr').style.display!=='none');
+   if(!selected.length || !confirm(`Eliminar definitivamente ${selected.length} registo(s) selecionado(s)?`)){
+     event.preventDefault();refreshSelection();return;
+   }
+   // Apenas os registos visíveis e selecionados são enviados ao servidor.
+   checks.filter(c=>c.closest('tr').style.display==='none').forEach(c=>c.checked=false);
+   bulkBtn.disabled=true;
+   // POST/redirect/GET: o servidor devolve a lista atualizada da base de dados.
+ });
  applyFilters();
 })();
 </script>

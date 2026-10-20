@@ -1,18 +1,14 @@
+{% load calculos_extras %}
 <!DOCTYPE html>
 <html lang="pt">
 <head>
     <meta charset="UTF-8">
-    <title>Relatório de Cálculo - {{ calculo.elemento }}</title>
+    <title>{{ calculo.nome_ficheiro }}</title>
 
     <style>
         @page {
             size: A4;
             margin: 1.35cm 1.35cm 1.55cm 1.35cm;
-            {% if system_config and system_config.background_image %}
-            background-image: linear-gradient(rgba(248,251,255,.90), rgba(248,251,255,.90)), url('{{ request.scheme }}://{{ request.get_host }}{{ system_config.background_image.url }}');
-            background-size: cover;
-            background-position: center;
-            {% endif %}
             @bottom-left {
                 content: "M.J. Structural Tools v1.2";
                 font-size: 8pt;
@@ -37,7 +33,7 @@
             color: #17324d;
             margin: 0;
             padding: 0;
-            background: transparent;
+            background: #fff;
         }
         .container { width: 100%; }
 
@@ -103,9 +99,15 @@
             border: 1px solid #dce6ef;
             border-radius: 10px;
             padding: 13px 14px;
-            margin-bottom: 15px;
-            page-break-inside: avoid;
+            margin-bottom: 11px;
+            break-inside: auto;
         }
+        .dados-entrada-wrapper, .resultado, .report-title-card { break-inside: avoid; }
+        /* A figura e a sua legenda constituem uma unidade documental. */
+        .desenho-wrapper { break-inside: avoid; page-break-inside: avoid; margin-bottom: 10px !important; }
+        .desenho-wrapper svg { max-height: 10.2cm !important; }
+        .desenho-wrapper + .desenho-wrapper { margin-top: 6px; }
+        .desenho-wrapper svg { max-width: 100%; height: auto; }
 
         table.dados-entrada {
             width: 100%;
@@ -142,42 +144,64 @@
             page-break-inside: avoid;
         }
         .resultado h4 { color: #0c7c49; border-bottom-color: #c8ead7; }
+        .resultado-teorico { border-color: #c8ead7; border-left-color: #16a765; background: linear-gradient(135deg, #eefbf4, #f8fffb); }
+        .resultado-teorico h4 { color: #0c7c49; border-bottom-color: #c8ead7; }
         .resultado p { margin: 4px 0; }
         .resultado hr { border: 0; border-top: 1px solid #c8ead7 !important; }
 
         .desenho-wrapper { text-align: center; }
-        .desenho-wrapper h4 { border-bottom: 2px solid var(--primary) !important; }
-        .desenho-wrapper svg { max-width: 100%; height: auto; }
+        .desenho-wrapper h4 { border-bottom: 2px solid var(--primary) !important; break-after: avoid; page-break-after: avoid; }
+        .desenho-wrapper svg { max-width: 100%; max-height: 13.8cm; height: auto; }
 
-        .passo-a-passo { page-break-inside: auto; }
-        .passo-a-passo h4 { border-bottom: 2px solid var(--primary); }
+        .passo-a-passo { page-break-inside: auto; padding: 10px 12px; margin-bottom: 4px; }
+        .passo-a-passo h4 { border-bottom: 2px solid var(--primary); break-after: avoid; page-break-after: avoid; }
+        .passo-a-passo li strong { display:block; margin-bottom: 3px; }
+        .verification-table { width:100%; border-collapse:collapse; font-size:8.8pt; }
+        .verification-table td { border-bottom:1px solid #dae3ed; padding:6px 7px; vertical-align:top; }
+        .verification-table tr { break-inside:avoid; }
+        .verification-table .expression { color:#214263; font-weight:600; margin-top:3px; }
+        .verification-table .observation { color:#61758a; font-size:8pt; margin-top:3px; }
+        .verification-block { margin:8px 0 10px; break-inside:auto; }
+        .verification-block h4 { break-after: avoid; page-break-after: avoid; }
+        .verification-table tr { break-inside: avoid; page-break-inside: avoid; }
+        .report-note { break-before: avoid; page-break-before: avoid; }
+        .calculo-text, .formula { orphans: 2; widows: 2; }
         .passo-a-passo ul { list-style: none; padding: 0; margin: 0; }
         .passo-a-passo li {
-            padding: 9px 0;
+            padding: 4px 0;
             border-bottom: 1px solid #e7eef5;
-            page-break-inside: avoid;
+            break-inside: avoid;
         }
         .passo-a-passo li:last-child { border-bottom: 0; }
         .formula {
             color: #17324d;
             background: #f4f8fb;
             border-left: 3px solid var(--primary);
-            margin: 6px 0;
-            padding: 6px 8px;
-            font-family: Consolas, "Courier New", monospace;
+            margin: 4px 0;
+            padding: 5px 7px;
+            font-family: "DejaVu Sans", "Liberation Sans", Arial, sans-serif;
             font-size: 8.8pt;
             border-radius: 4px;
+            overflow-wrap: break-word;
         }
-        .calculo-text { font-size: 8.8pt; margin-top: 4px; color: #405a74; }
+        .formula .fracao { display:inline-block; vertical-align:middle; text-align:center; margin:0 .17em; }
+        .formula .numerador { display:block; padding:0 .18em; border-bottom:1px solid #25425c; }
+        .formula .denominador { display:block; padding:0 .18em; }
+        .calculo-text { font-size: 8.7pt; margin-top: 2px; color: #405a74; }
 
+        .rounding-note { font-size: 8pt; color: #5b7185; line-height: 1.4; margin: 5px 0 7px; }
+        .report-warning { padding: 6px 8px; background: #fff7ed; border-left: 3px solid #b45309; color: #7c3a12; font-size: 8.6pt; }
         .report-note {
-            margin-top: 12px;
-            padding: 8px 10px;
+            margin-top: 3px;
+            padding: 5px 8px;
             border-radius: 7px;
             background: #f5f8fb;
             color: #66798e;
-            font-size: 7.8pt;
+            font-size: 7.2pt;
+            line-height: 1.3;
             border: 1px solid #e1e8ef;
+            page-break-inside: avoid;
+            break-inside: avoid;
         }
     </style>
 </head>
@@ -189,7 +213,7 @@
                     <span class="report-logo">MJ</span>
                     <span class="report-brand-copy">
                         <strong>M.J. Structural Tools</strong>
-                        <span>Ferramenta de Dimensionamento dos Elementos Estruturais</span>
+                        <span>Análise e Dimensionamento de Secções Transversais em Betão Armado</span>
                     </span>
                 </td>
                 <td class="report-version">
@@ -199,21 +223,26 @@
         </table>
 
         <div class="report-title-card">
-
-        {% if calculo.elemento == 'Viga' %}
+        {% if calculo.elemento == 'Viga' and calculo.modo_calculo == 'momento_resistente' %}
+            <h1>Cálculo do Momento Resistente da Viga</h1>
+        {% elif calculo.elemento == 'Viga' %}
             <h1>Dimensionamento de Viga à Flexão Simples</h1>
-        {% elif calculo.elemento == 'Pilar' %}
-            <h1>Dimensionamento de Pilar à Flexão Composta Reta</h1>
+        {% elif calculo.elemento == 'Pilar' and calculo.resultado_final.tipo_calculo == 'flexao_composta_com_compressao' %}
+            <h1>Dimensionamento de Pilar em Flexão Composta com Compressão</h1>
         {% else %}
             <h1>Dimensionamento de {{ calculo.elemento }}</h1>
         {% endif %}
-
-        <p class="subtitle">Memória de cálculo gerada automaticamente pela aplicação</p>
+        <p class="subtitle">Memória de cálculo e verificações da secção transversal</p>
+        <p class="rounding-note">Identificação do relatório: <strong>{{ calculo.nome_ficheiro }}</strong></p>
+        <p class="rounding-note">Convenção numérica: os cálculos e as verificações usam valores internos não arredondados; os números impressos destinam-se à leitura.</p>
         </div>
 
-        <!-- Dados de Entrada Simulando o Formulário -->
+        <div class="report-note">
+            Documento gerado pela M.J. Structural Tools v1.2. Os resultados devem ser interpretados no âmbito das hipóteses e limitações do modelo de cálculo implementado.
+        </div>
+
         <div class="dados-entrada-wrapper">
-            <h4>Dados de Entrada</h4>
+            <h4>Dados de entrada</h4>
             <table class="dados-entrada">
                 <tr>
                 {% for item in calculo.input_data_formatado %}
@@ -225,15 +254,12 @@
                     </tr><tr>
                     {% endif %}
                 {% endfor %}
-                <!-- Preencher as células vazias da última linha, se necessário -->
-                {% widthratio calculo.input_data_formatado|length 3 1 as num_rows %}
                 </tr>
             </table>
         </div>
 
-        <!-- Resultado Final -->
-        <div class="resultado sucesso">
-            <h4>Resultado Final</h4>
+        <div class="resultado {% if calculo.resultado_final.status == 'Parcial' %}resultado-teorico{% else %}sucesso{% endif %}">
+            <h4>{% if calculo.resultado_final.status == 'Parcial' %}Resultado final{% else %}Resultado final{% endif %}</h4>
 
             {% if calculo.resultado_final.mensagem %}
                 <p><strong>{{ calculo.resultado_final.mensagem }}</strong></p>
@@ -241,152 +267,311 @@
                 <p><strong>Cálculo efetuado com sucesso.</strong></p>
             {% endif %}
 
-            {% if calculo.elemento == 'Viga' %}
-
-                {% if calculo.resultado_final.tipo_secao == 'armadura_compressao' %}
-                    <p style="font-size: 11pt; margin-top: 10px; margin-bottom: 5px;">
-                        <strong>Armadura de Tração a Adotar: {{ calculo.resultado_final.combinacao_final }} ({{ calculo.resultado_final.As_final_cm2 }} cm²)</strong>
+            {% if calculo.elemento == 'Viga' and calculo.modo_calculo == 'momento_resistente' %}
+                {% with entrada=calculo.resultado_final.entrada estado=calculo.resultado_final.estado_resistente verificacoes=calculo.resultado_final.verificacoes apresentacao=calculo.resultado_final.apresentacao %}
+                <p style="font-size: 12pt; margin-top: 10px; margin-bottom: 8px;">
+                    <strong>M<sub>Rd</sub> = {{ estado.M_Rd_kNm|num2 }} kNm</strong>
+                </p>
+                <p style="font-size: 9.5pt; line-height: 1.65;">
+                    <strong>Armadura tracionada fornecida:</strong> A<sub>st</sub> = {{ entrada.Ast_cm2|num2 }} cm²<br>
+                    {% if entrada.Asc_cm2 > 0 %}<strong>Armadura comprimida fornecida:</strong> A<sub>sc</sub> = {{ entrada.Asc_cm2|num2 }} cm², a′ = {{ entrada.a_cm|num2 }} cm<br>{% endif %}
+                    <strong>Altura útil:</strong> d = {{ entrada.d_cm|num2 }} cm<br>
+                    <strong>Profundidade do eixo neutro:</strong> X = {{ estado.X_cm|num2 }} cm<br>
+                    <strong>Ductilidade:</strong> X/d = {{ estado.xi|num2 }}{% if verificacoes.verificacao_ductilidade %} ≤ 0,45{% else %} > 0,45, condição informativa{% endif %}<br>
+                    <strong>Braço interno:</strong> z = {{ estado.z_cm|num2 }} cm<br>
+                    <strong>ε<sub>st</sub>:</strong> {{ apresentacao.epsilon_st_permille|num4 }} ‰
+                    &nbsp;|&nbsp;
+                    <strong>ε<sub>yd</sub>:</strong> {{ apresentacao.epsilon_yd_permille|num4 }} ‰<br>
+                    {% if entrada.Asc_cm2 > 0 %}<strong>ε<sub>sc</sub>:</strong> {{ apresentacao.epsilon_sc_permille|num4 }} ‰<br>{% endif %}
+                    <strong>σ<sub>st</sub>:</strong> {{ estado.sigma_st_MPa|num2 }} MPa
+                    {% if entrada.Asc_cm2 > 0 %}&nbsp;|&nbsp;<strong>σ<sub>sc</sub>:</strong> {{ estado.sigma_sc_MPa|num2 }} MPa{% endif %}
+                </p>
+                {% if not verificacoes.armadura_maxima_satisfeita %}
+                    <p class="report-warning">A área longitudinal introduzida excede o limite máximo de armadura adotado no cálculo. Reveja a área introduzida.</p>
+                {% endif %}
+                {% if not verificacoes.armadura_minima_satisfeita %}
+                    <p class="report-warning">A área tracionada introduzida não satisfaz o limite mínimo de armadura considerado no modelo.</p>
+                {% endif %}
+                {% if not verificacoes.verificacao_ductilidade %}
+                    <p style="padding:6px 8px; background:#fff7ed; border-left:3px solid #b45309; color:#7c3a12; font-size:8.7pt;">
+                        Momento resistente determinado; a condição de ductilidade adotada no dimensionamento não é satisfeita nesta secção existente.
                     </p>
-                    <p style="font-size: 11pt; margin-top: 5px; margin-bottom: 10px;">
-                        <strong>Armadura de Compressão a Adotar: {{ calculo.resultado_final.combinacao_compressao }} ({{ calculo.resultado_final.Asc_final_cm2 }} cm²)</strong>
+                {% endif %}
+                <p style="font-size:8pt;color:#66798e;">
+                    A resistência é determinada para as áreas de armadura introduzidas, de acordo com as hipóteses de cálculo indicadas.
+                </p>
+                {% if not verificacoes.M_Ed_fornecido %}
+                    <p style="font-size:8.5pt;">Capacidade resistente determinada. A verificação perante um momento atuante não foi efetuada porque M<sub>Ed</sub> não foi introduzido.</p>
+                {% endif %}
+                {% if verificacoes.M_Ed_fornecido %}
+                    <hr style="border: 0; border-top: 1px solid #a3cfbb; margin: 10px 0;">
+                    <p style="font-size: 9.5pt;">
+                        <strong>M<sub>Ed</sub>:</strong> {{ entrada.M_Ed_kNm|num2 }} kNm
+                        &nbsp;|&nbsp;
+                        <strong>Utilização:</strong> {{ verificacoes.utilizacao_pct|num2 }} %
+                    </p>
+                    <p style="font-size: 9.5pt;">
+                        <strong>Verificação M<sub>Ed</sub> ≤ M<sub>Rd</sub>:</strong>
+                        {% if verificacoes.verificacao_resistente %}Satisfeita{% else %}Não satisfeita{% endif %}
+                    </p>
+                {% endif %}
+                {% endwith %}
+
+            {% elif calculo.elemento == 'Viga' and calculo.resultado_final.status == 'Parcial' %}
+                {% with teorica=calculo.resultado_final.solucao_teorica entrada=calculo.resultado_final.entrada limites=calculo.resultado_final.limites %}
+                <p style="font-size: 10pt; line-height:1.6; margin-top: 10px;">
+                    <strong>A<sub>st,req</sub> = {{ teorica.Ast_req_cm2|num2 }} cm²</strong><br>
+                    <strong>A<sub>sc,req</sub> = {{ teorica.Asc_req_cm2|num2 }} cm²</strong><br>
+                    <strong style="font-size: 11pt;">A<sub>s,total</sub> = {{ teorica.As_total_req_cm2|num2 }} cm²</strong>
+                </p>
+                <p class="rounding-note">O total é calculado com as áreas não arredondadas; a soma dos valores apresentados pode diferir 0,01 cm².</p>
+                {% if calculo.resultado_final.tipo_secao == 'duplamente_armada' %}
+                <p style="font-size:9pt;line-height:1.6;">
+                    <strong>Posição da armadura inferior:</strong> a = {{ entrada.a_inferior_cm|num2 }} cm (h − d).<br>
+                    <strong>Posição da armadura superior:</strong> a′ = {{ entrada.a_cm|num2 }} cm.
+                    {% if not calculo.input_data.a_superior %}Valor adotado pela hipótese geométrica a′ = h − d.{% else %}Valor introduzido independentemente no formulário.{% endif %}
+                </p>
+                {% endif %}
+                <p style="font-size:9pt;line-height:1.6;">
+                    <strong>Modelo da secção:</strong> {% if calculo.resultado_final.tipo_secao == 'simplesmente_armada' %}Secção simplesmente armada{% else %}Secção duplamente armada{% endif %}<br>
+                    <strong>Eixo neutro do dimensionamento:</strong> X = {{ teorica.X_cm|num2 }} cm<br>
+                    <strong>Momento limite:</strong> M<sub>lim</sub> = {{ limites.M_lim_kNm|num2 }} kNm<br>
+                    <strong>Momento de cálculo:</strong> M<sub>Ed</sub> = {{ entrada.M_Ed_kNm|num2 }} kNm<br>
+                </p>
+                <p style="font-size:9pt;color:#845000;">
+                    As áreas apresentadas correspondem aos valores requeridos no dimensionamento da secção.
+                </p>
+                {% endwith %}
+
+            {% elif calculo.elemento == 'Viga' %}
+                {% with armaduras=calculo.resultado_final.armaduras_fornecidas teorica=calculo.resultado_final.solucao_teorica resistente=calculo.resultado_final.verificacao_final estado=calculo.resultado_final.estado_resistente_final entrada=calculo.resultado_final.entrada %}
+                <p style="font-size: 11pt; margin-top: 10px; margin-bottom: 7px;">
+                    <strong>Armadura de tração:</strong> {{ armaduras.tracao.combinacao_str }}
+                    (A<sub>st,prov</sub> = {{ armaduras.Ast_prov_cm2|num2 }} cm²; A<sub>st,req</sub> = {{ teorica.Ast_req_cm2|num2 }} cm²)
+                </p>
+                {% if armaduras.compressao_resistente %}
+                    <p style="font-size: 11pt; margin-top: 4px; margin-bottom: 8px;">
+                        <strong>Armadura de compressão:</strong> {{ armaduras.superior.combinacao_str }}
+                        (A<sub>sc,prov</sub> = {{ armaduras.Asc_prov_cm2|num2 }} cm²; A<sub>sc,req</sub> = {{ teorica.Asc_req_cm2|num2 }} cm²)
                     </p>
                 {% else %}
-                    <p style="font-size: 11pt; margin-top: 10px; margin-bottom: 10px;">
-                        <strong>Armadura de Tração a Adotar: {{ calculo.resultado_final.combinacao_final }} ({{ calculo.resultado_final.As_final_cm2 }} cm²)</strong>
+                    <p style="font-size: 9pt; margin-top: 4px; margin-bottom: 8px; color: #66798e;">
+                        Armadura superior de montagem: {{ armaduras.superior.combinacao_str }}. Não participa na resistência principal à flexão.
                     </p>
                 {% endif %}
-
-                {% if calculo.resultado_final.M_Rd_kNm %}
-                    <p style="font-size: 9.5pt;">
-                        <strong>Momento resistente:</strong>
-                        M<sub>Rd</sub> = {{ calculo.resultado_final.M_Rd_kNm }} kNm
-                    </p>
-                {% endif %}
-
-                {% if calculo.resultado_final.xi_final %}
-                    <p style="font-size: 9.5pt;">
-                        <strong>Ductilidade:</strong>
-                        x/d = {{ calculo.resultado_final.xi_final }}
-                        {% if calculo.resultado_final.verificacao_ductilidade %}
-                            ≤ 0,45
-                        {% endif %}
-                    </p>
-                {% endif %}
-
-                {% if calculo.resultado_final.combinacao_mista or calculo.resultado_final.combinacao_unica %}
-                    <hr style="border: 0; border-top: 1px solid #a3cfbb; margin: 10px 0;">
-                    <p style="font-size: 9pt; color: #146c43;"><strong>Opções de Armadura de Tração Consideradas:</strong></p>
-                    {% if calculo.resultado_final.combinacao_mista %}
-                        <p style="font-size: 9pt; margin: 3px 0;">• <strong style="font-family:-apple-system, sans-serif;">Opção Mista:</strong> {{ calculo.resultado_final.combinacao_mista.combinacao_str }} ({{ calculo.resultado_final.combinacao_mista.As_final_cm2 }} cm²)</p>
-                    {% endif %}
-                    {% if calculo.resultado_final.combinacao_unica %}
-                        <p style="font-size: 9pt; margin: 3px 0;">• <strong style="font-family:-apple-system, sans-serif;">Opção Diâmetro Único:</strong> {{ calculo.resultado_final.combinacao_unica.combinacao_str }} ({{ calculo.resultado_final.combinacao_unica.As_final_cm2 }} cm²)</p>
-                    {% endif %}
-                {% endif %}
-
-            {% elif calculo.elemento == 'Pilar' %}
-                <p style="font-size: 11pt; margin-top: 10px; margin-bottom: 10px;">
-                    <strong>Armadura a Adotar: {{ calculo.resultado_final.combinacao_final }} ({{ calculo.resultado_final.As_final_cm2 }} cm²)</strong>
+                {% if calculo.resultado_final.parametros_construtivos %}
+                <p class="rounding-note"><strong>Dados geométricos da disposição:</strong>
+                    recobrimento nominal = {{ calculo.resultado_final.parametros_construtivos.c_nom_cm|num2 }} cm;
+                    estribo = {{ calculo.resultado_final.parametros_construtivos.phi_estribo_mm|num2 }} mm;
+                    dimensão máxima do agregado = {{ calculo.resultado_final.parametros_construtivos.dg_mm|num2 }} mm.
+                    As condições geométricas indicadas referem-se à disposição registada.
                 </p>
-
+                {% endif %}
+                {% if calculo.resultado_final.tipo_secao == 'duplamente_armada' %}
+                <p style="font-size:9pt;line-height:1.5;">
+                    <strong>Geometria das armaduras:</strong> a = {{ entrada.a_inferior_cm|num2 }} cm; a′ = {{ entrada.a_cm|num2 }} cm.
+                    {% if not calculo.input_data.a_superior %}Posição superior assumida igual a h − d.{% else %}Posição superior introduzida no formulário.{% endif %}
+                </p>
+                {% endif %}
+                <p class="rounding-note">As áreas e grandezas intermédias são somadas com a precisão interna do cálculo, antes do arredondamento para apresentação.</p>
                 <p style="font-size: 9.5pt; line-height: 1.65; margin-top: 8px;">
-                    <strong>Comprimento efetivo l₀:</strong> {{ calculo.resultado_final.l0_m|floatformat:3 }} m<br>
-                    <strong>Imperfeição eᵢ:</strong> {{ calculo.resultado_final.e_i_mm|floatformat:2 }} mm
-                    &nbsp;|&nbsp;
-                    <strong>Mᵢ:</strong> {{ calculo.resultado_final.M_i_kNm|floatformat:2 }} kNm<br>
+                    <strong>Momento atuante:</strong> M<sub>Ed</sub> = {{ entrada.M_Ed_kNm|num2 }} kNm<br>
+                    <strong>Momento resistente com as armaduras fornecidas:</strong> M<sub>Rd</sub> = {{ resistente.M_Rd_kNm|num2 }} kNm<br>
+                    <strong>Eixo neutro resistente:</strong> X = {{ estado.X_cm|num2 }} cm<br>
+                    <strong>Ductilidade:</strong> X/d = {{ resistente.xi|num2 }}{% if resistente.verificacao_ductilidade %} ≤ 0,45{% else %} > 0,45{% endif %}<br>
+                    <strong>Utilização:</strong> {{ resistente.utilizacao_pct|num2 }} %<br>
+                    <strong>Verificação M<sub>Ed</sub> ≤ M<sub>Rd</sub>:</strong> {% if resistente.verificacao_resistente %}Satisfeita{% else %}Não satisfeita{% endif %}
+                </p>
+                {% endwith %}
 
-                    {% if calculo.resultado_final.usar_momentos_extremidade %}
-                        <strong>Momentos da análise:</strong>
-                        M₀₁,an = {{ calculo.resultado_final.M_01_analise_kNm|floatformat:2 }} kNm
-                        &nbsp;|&nbsp;
-                        M₀₂,an = {{ calculo.resultado_final.M_02_analise_kNm|floatformat:2 }} kNm<br>
-                        <strong>Com imperfeição:</strong>
-                        M₀₁ = {{ calculo.resultado_final.M_01_kNm|floatformat:2 }} kNm
-                        &nbsp;|&nbsp;
-                        M₀₂ = {{ calculo.resultado_final.M_02_kNm|floatformat:2 }} kNm<br>
-                        <strong>rₘ (momentos da análise):</strong> {{ calculo.resultado_final.r_m|floatformat:4 }}
-                        &nbsp;|&nbsp;
-                        <strong>C:</strong> {{ calculo.resultado_final.C_esbelteza|floatformat:4 }}<br>
-                        <strong>M₀e:</strong> {{ calculo.resultado_final.M0e_kNm|floatformat:2 }} kNm<br>
-                    {% else %}
-                        <strong>M₁ = M_Ed + Mᵢ:</strong> {{ calculo.resultado_final.M1_Ed_kNm|floatformat:2 }} kNm<br>
-                        <strong>M₀Ed adotado:</strong> {{ calculo.resultado_final.M0_Ed_kNm|floatformat:2 }} kNm<br>
+            {% elif calculo.elemento == 'Pilar' and calculo.resultado_final.status == 'Parcial' %}
+                <p style="font-size:10pt;line-height:1.7;">
+                    <strong>Dimensionamento do pilar</strong><br>
+                    e = {{ calculo.resultado_final.solicitacoes.e_cm|num2 }} cm;
+                    X = {{ calculo.resultado_final.solucao_teorica.X_cm|num2 }} cm<br>
+                    A<sub>sc,req</sub> = {{ calculo.resultado_final.solucao_teorica.Asc_req_cm2|num2 }} cm²;
+                    A<sub>st,req</sub> = {{ calculo.resultado_final.solucao_teorica.Ast_req_cm2|num2 }} cm²;<br>
+                    A<sub>s,req</sub> = {{ calculo.resultado_final.solucao_teorica.As_req_cm2|num2 }} cm².<br>
+                    <strong>Equilíbrio do dimensionamento:</strong> residual N = {{ calculo.resultado_final.equilibrio.residual_N_kN|num2 }} kN;
+                    residual M = {{ calculo.resultado_final.equilibrio.residual_M_kNm|num2 }} kNm.<br>
+                    {% if calculo.resultado_final.solucao_teorica.Asc_req_cm2 <= 0 %}
+                    A deformação na cota superior é uma grandeza geométrica de compatibilidade; não implica a existência de uma armadura superior resistente.<br>
                     {% endif %}
-
-                    <strong>Excentricidade mínima e₀:</strong> {{ calculo.resultado_final.e0_mm|floatformat:2 }} mm
-                    &nbsp;|&nbsp;
-                    <strong>M_min:</strong> {{ calculo.resultado_final.M_min_kNm|floatformat:2 }} kNm<br>
-                    <strong>Classificação:</strong> {{ calculo.resultado_final.classificacao }}<br>
-                    <strong>λ:</strong> {{ calculo.resultado_final.lambda|floatformat:2 }}
-                    &nbsp;|&nbsp;
-                    <strong>λ_lim:</strong> {{ calculo.resultado_final.lambda_lim|floatformat:2 }}<br>
-                    <strong>M₂:</strong> {{ calculo.resultado_final.M2_kNm|floatformat:2 }} kNm
-                    &nbsp;|&nbsp;
-                    <strong>M_Ed,total:</strong> {{ calculo.resultado_final.M_Ed_total_kNm|floatformat:2 }} kNm<br>
-                    {% if calculo.resultado_final.usar_momentos_extremidade %}
-                        <strong>Termo governante:</strong> {{ calculo.resultado_final.termo_momento_governante }}<br>
-                    {% endif %}
-                    <strong>M_Rd:</strong> {{ calculo.resultado_final.M_Rd_kNm|floatformat:2 }} kNm
+                    <em>A resistência de uma secção com armaduras fornecidas não foi determinada.</em>
                 </p>
 
-                {% if calculo.resultado_final.combinacao_mista or calculo.resultado_final.combinacao_unica %}
-                    <hr style="border: 0; border-top: 1px solid #a3cfbb; margin: 10px 0;">
-                    <p style="font-size: 9pt; color: #146c43;"><strong>Opções resistentes:</strong></p>
-                    {% if calculo.resultado_final.combinacao_unica %}
-                        <p style="font-size: 9pt; margin: 3px 0;">• <strong style="font-family:-apple-system, sans-serif;">Diâmetro único:</strong> {{ calculo.resultado_final.combinacao_unica.combinacao_str }} ({{ calculo.resultado_final.combinacao_unica.As_final_cm2 }} cm²)</p>
-                    {% endif %}
-                    {% if calculo.resultado_final.combinacao_mista %}
-                        <p style="font-size: 9pt; margin: 3px 0;">• <strong style="font-family:-apple-system, sans-serif;">Opção mista:</strong> {{ calculo.resultado_final.combinacao_mista.combinacao_str }} ({{ calculo.resultado_final.combinacao_mista.As_final_cm2 }} cm²)</p>
-                    {% endif %}
+            {% elif calculo.elemento == 'Pilar' and calculo.resultado_final.tipo_calculo == 'flexao_composta_com_compressao' %}
+                <p style="font-size: 11pt; margin-top: 10px; margin-bottom: 7px;">
+                    <strong>Face comprimida: {{ calculo.resultado_final.armaduras.face_comprimida.combinacao_str }} (A<sub>sc,prov</sub> = {{ calculo.resultado_final.armaduras.Asc_prov_cm2|num2 }} cm²)</strong>
+                </p>
+                <p style="font-size: 11pt; margin-top: 4px; margin-bottom: 10px;">
+                    <strong>Face oposta: {{ calculo.resultado_final.armaduras.face_oposta.combinacao_str }} (A<sub>st,prov</sub> = {{ calculo.resultado_final.armaduras.Ast_prov_cm2|num2 }} cm²)</strong>
+                </p>
+                <p style="font-size: 9.5pt; line-height: 1.65; margin-top: 8px;">
+                    <strong>Excentricidade:</strong> e = {{ calculo.resultado_final.solicitacoes.e_cm|num2 }} cm<br>
+                    <strong>Resultado do dimensionamento:</strong>
+                    X = {{ calculo.resultado_final.solucao_teorica.X_cm|num2 }} cm;
+                    A<sub>sc,req</sub> = {{ calculo.resultado_final.solucao_teorica.Asc_req_cm2|num2 }} cm²;
+                    A<sub>st,req</sub> = {{ calculo.resultado_final.solucao_teorica.Ast_req_cm2|num2 }} cm²;
+                    A<sub>s,req</sub> = {{ calculo.resultado_final.solucao_teorica.As_req_cm2|num2 }} cm²<br>
+                    <strong>Área fornecida total:</strong> A<sub>s,prov</sub> = {{ calculo.resultado_final.armaduras.As_prov_cm2|num2 }} cm²<br>
+                    <strong>Eixo neutro resistente:</strong> X = {{ calculo.resultado_final.verificacao_resistente.X_cm|num2 }} cm<br>
+                    <strong>M<sub>Ed</sub>:</strong> {{ calculo.resultado_final.verificacao_resistente.M_Ed_kNm|num2 }} kNm
+                    &nbsp;|&nbsp;
+                    <strong>M<sub>Rd</sub>:</strong> {{ calculo.resultado_final.verificacao_resistente.M_Rd_kNm|num2 }} kNm<br>
+                    <strong>Utilização:</strong> {{ calculo.resultado_final.verificacao_resistente.utilizacao_momento_pct|num2 }} %
+                    &nbsp;|&nbsp;
+                    <strong>Verificação:</strong>
+                    {% if calculo.resultado_final.verificacao_resistente.verificacao_resistente %}Satisfeita{% else %}Não satisfeita{% endif %}<br>
+                    <strong>Residual axial:</strong> {{ calculo.resultado_final.verificacao_resistente.residual_N_kN|num2 }} kN
+                </p>
+                <table class="verification-table" aria-label="Comparação entre dimensionamento e secção fornecida">
+                    <thead><tr><th style="text-align:left;">Grandeza</th><th style="text-align:left;">Dimensionamento</th><th style="text-align:left;">Secção fornecida</th></tr></thead>
+                    <tbody>
+                        <tr><td>Eixo neutro X</td><td>{{ calculo.resultado_final.solucao_teorica.X_cm|num2 }} cm</td><td>{{ calculo.resultado_final.verificacao_resistente.X_cm|num2 }} cm</td></tr>
+                        <tr><td>Armadura da face comprimida</td><td>{{ calculo.resultado_final.solucao_teorica.Asc_req_cm2|num2 }} cm²</td><td>{{ calculo.resultado_final.armaduras.Asc_prov_cm2|num2 }} cm²</td></tr>
+                        <tr><td>Armadura da face oposta</td><td>{{ calculo.resultado_final.solucao_teorica.Ast_req_cm2|num2 }} cm²</td><td>{{ calculo.resultado_final.armaduras.Ast_prov_cm2|num2 }} cm²</td></tr>
+                    </tbody>
+                </table>
+                {% if calculo.resultado_final.armaduras.parametros_construtivos %}
+                    <p class="rounding-note"><strong>Dados geométricos da disposição:</strong>
+                        recobrimento = {{ calculo.resultado_final.armaduras.parametros_construtivos.c_nom_cm|num2 }} cm;
+                        estribo = {{ calculo.resultado_final.armaduras.parametros_construtivos.phi_estribo_mm|num2 }} mm;
+                        dimensão máxima do agregado = {{ calculo.resultado_final.armaduras.parametros_construtivos.dg_mm|num2 }} mm.
+                    </p>
+                {% endif %}
+                {% if not calculo.resultado_final.armaduras.face_comprimida.teoricamente_necessaria %}
+                    <p style="font-size: 8.7pt; color: #66798e;">Nota: A<sub>sc,req</sub> = 0. A armadura da face comprimida apresentada é construtiva e é considerada na verificação resistente final.</p>
                 {% endif %}
 
             {% endif %}
         </div>
 
-        <!-- Representação Gráfica -->
-        {% if calculo.desenho_svg or calculo.desenho_planta_svg %}
-        <div class="desenho-wrapper" style="margin-bottom: 25px; page-break-inside: avoid;">
+        {% if calculo.elemento == 'Viga' and calculo.resultado_final.quadro_verificacoes %}
+        <div class="verification-block">
+            <h4>{% if calculo.modo_calculo == 'momento_resistente' %}Verificações do estado resistente{% else %}Verificações do dimensionamento{% endif %}</h4>
+            <table class="verification-table">
+                {% for item in calculo.resultado_final.quadro_verificacoes %}
+                <tr style="border-bottom:1px solid #dae3ed;">
+                    <td style="width:43%;">{{ item.titulo }}{% if item.formula %}<div class="expression">{{ item.formula }}</div>{% endif %}</td>
+                    <td style="width:32%;">{{ item.comparacao }}</td>
+                    <td style="width:25%;"><strong>{{ item.estado }}</strong>{% if item.observacao %}<div class="observation">{{ item.observacao }}</div>{% endif %}</td>
+                </tr>
+                {% endfor %}
+            </table>
+        </div>
+        {% endif %}
+
+        {% if calculo.elemento == 'Viga' and calculo.resultado_final.quadro_verificacoes_fornecida %}
+        <div class="verification-block">
+            <h4>Verificações da secção com armaduras fornecidas</h4>
+            <table class="verification-table">
+                {% for item in calculo.resultado_final.quadro_verificacoes_fornecida %}
+                <tr>
+                    <td style="width:43%;">{{ item.titulo }}<div class="expression">{{ item.formula }}</div></td>
+                    <td style="width:32%;">{{ item.comparacao }}</td>
+                    <td style="width:25%;"><strong>{{ item.estado }}</strong>{% if item.observacao %}<div class="observation">{{ item.observacao }}</div>{% endif %}</td>
+                </tr>
+                {% endfor %}
+            </table>
+        </div>
+        {% endif %}
+
+        {% if calculo.resultado_final.secao_deformacoes_svg %}
+        <div class="desenho-wrapper" style="margin-bottom:25px;">
+            <h4 style="text-align:left;border-bottom:2px solid {{ system_config.primary_color|default:'#0d6efd' }};padding-bottom:5px;margin-bottom:12px;">Secção transversal e compatibilidade de deformações</h4>
+            <div style="width:100%;max-width:760px;margin:0 auto;">
+                {{ calculo.resultado_final.secao_deformacoes_svg|safe }}
+            </div>
+        </div>
+        {% endif %}
+
+        {% if not calculo.resultado_final.secao_deformacoes_svg and calculo.desenho_svg or not calculo.resultado_final.secao_deformacoes_svg and calculo.desenho_planta_svg %}
+        <div class="desenho-wrapper" style="margin-bottom: 25px; ">
             <h4 style="text-align: left; border-bottom: 2px solid {{ system_config.primary_color|default:'#0d6efd' }}; padding-bottom: 5px; margin-bottom: 15px;">Representação Gráfica da Secção</h4>
             <div style="margin-top: 15px; text-align: center;">
                 {% if calculo.elemento == 'Viga' or calculo.elemento == 'Pilar' %}
-                    <div style="max-width: 300px; margin: 0 auto;">
+                    <div style="max-width: 420px; margin: 0 auto;">
                         {{ calculo.desenho_svg|safe }}
                     </div>
 
-                    {% if calculo.elemento == 'Viga' %}
-                        {% if calculo.resultado_final.tipo_secao == 'simplesmente_armada' %}
-                            <p style="font-size: 8.5pt; color: #6c757d; margin-top: 8px; line-height: 1.4;">
-                                Nota: os varões superiores representados correspondem à armadura construtiva de montagem e não são contabilizados na resistência principal à flexão.
-                            </p>
-                        {% elif calculo.resultado_final.tipo_secao == 'armadura_compressao' %}
-                            <p style="font-size: 8.5pt; color: #6c757d; margin-top: 8px;">
-                                Inferior: {{ calculo.resultado_final.combinacao_final }}
-                                &nbsp;&nbsp;|&nbsp;&nbsp;
-                                Superior: {{ calculo.resultado_final.combinacao_compressao }}
-                            </p>
-                        {% endif %}
+                    {% if calculo.elemento == 'Viga' and calculo.modo_calculo == 'momento_resistente' %}
+                        <p style="font-size: 8.5pt; color: #6c757d; margin-top: 8px; line-height: 1.4;">
+                            Representação esquemática das áreas de armadura fornecidas. A posição das camadas é ilustrativa e não define número ou diâmetro de varões.
+                        </p>
+                    {% elif calculo.elemento == 'Viga' and not calculo.resultado_final.armaduras_fornecidas.compressao_resistente %}
+                        <p style="font-size: 8.5pt; color: #6c757d; margin-top: 8px; line-height: 1.4;">
+                            Os varões superiores representados correspondem à armadura construtiva de montagem e não são contabilizados na resistência principal à flexão.
+                        </p>
+                    {% elif calculo.elemento == 'Viga' and calculo.resultado_final.armaduras_fornecidas.compressao_resistente %}
+                        <p style="font-size: 8.5pt; color: #6c757d; margin-top: 8px;">
+                            Inferior: {{ calculo.resultado_final.armaduras_fornecidas.tracao.combinacao_str }}
+                            &nbsp;&nbsp;|&nbsp;&nbsp;
+                            Superior: {{ calculo.resultado_final.armaduras_fornecidas.superior.combinacao_str }}
+                        </p>
                     {% endif %}
-
                 {% endif %}
             </div>
         </div>
         {% endif %}
 
+        {% if calculo.elemento == 'Viga' %}
+            {% if calculo.resultado_final.diagrama_deformacoes_svg and not calculo.resultado_final.secao_deformacoes_svg %}
+            <div class="desenho-wrapper" style="margin-bottom:18px;">
+                <h4 style="text-align:left;border-bottom:2px solid {{ system_config.primary_color|default:'#0d6efd' }};padding-bottom:5px;margin-bottom:12px;">Compatibilidade de deformações</h4>
+                <div style="max-width:680px;margin:0 auto;text-align:center;">{{ calculo.resultado_final.diagrama_deformacoes_svg|safe }}</div>
+            </div>
+            {% endif %}
+            {% if calculo.resultado_final.diagrama_tensoes_svg %}
+            <div class="desenho-wrapper" style="margin-bottom:18px;">
+                <h4 style="text-align:left;border-bottom:2px solid {{ system_config.primary_color|default:'#0d6efd' }};padding-bottom:5px;margin-bottom:12px;">{% if calculo.resultado_final.status == 'Parcial' %}Tensões do dimensionamento{% else %}Estado de tensões{% endif %}</h4>
+                <div style="max-width:680px;margin:0 auto;text-align:center;">{{ calculo.resultado_final.diagrama_tensoes_svg|safe }}</div>
+            </div>
+            {% endif %}
+            {% if calculo.resultado_final.diagrama_forcas_svg %}
+            <div class="desenho-wrapper" style="margin-bottom:18px;">
+                <h4 style="text-align:left;border-bottom:2px solid {{ system_config.primary_color|default:'#0d6efd' }};padding-bottom:5px;margin-bottom:12px;">{% if calculo.resultado_final.status == 'Parcial' %}Equilíbrio das forças internas{% else %}Equilíbrio das forças internas{% endif %}</h4>
+                <div style="max-width:680px;margin:0 auto;text-align:center;">{{ calculo.resultado_final.diagrama_forcas_svg|safe }}</div>
+            </div>
+            {% endif %}
+        {% endif %}
+
+        {% if calculo.elemento == 'Pilar' and calculo.resultado_final.tipo_calculo == 'flexao_composta_com_compressao' %}
+            {% if calculo.resultado_final.diagrama_deformacoes_svg and not calculo.resultado_final.secao_deformacoes_svg %}
+            <div class="desenho-wrapper" style="margin-bottom:18px;">
+                <h4 style="text-align:left;border-bottom:2px solid {{ system_config.primary_color|default:'#0d6efd' }};padding-bottom:5px;margin-bottom:12px;">Compatibilidade de deformações</h4>
+                <div style="max-width:650px;margin:0 auto;text-align:center;">{{ calculo.resultado_final.diagrama_deformacoes_svg|safe }}</div>
+            </div>
+            {% endif %}
+            {% if calculo.resultado_final.diagrama_tensoes_svg %}
+            <div class="desenho-wrapper" style="margin-bottom:18px;">
+                <h4 style="text-align:left;border-bottom:2px solid {{ system_config.primary_color|default:'#0d6efd' }};padding-bottom:5px;margin-bottom:12px;">{% if calculo.resultado_final.armaduras %}Tensões da secção fornecida{% else %}Tensões do dimensionamento{% endif %}</h4>
+                <div style="max-width:650px;margin:0 auto;text-align:center;">{{ calculo.resultado_final.diagrama_tensoes_svg|safe }}</div>
+            </div>
+            {% endif %}
+            {% if calculo.resultado_final.diagrama_forcas_svg %}
+            <div class="desenho-wrapper" style="margin-bottom:18px;">
+                <h4 style="text-align:left;border-bottom:2px solid {{ system_config.primary_color|default:'#0d6efd' }};padding-bottom:5px;margin-bottom:12px;">Equilíbrio das forças internas</h4>
+                <div style="max-width:650px;margin:0 auto;text-align:center;">{{ calculo.resultado_final.diagrama_forcas_svg|safe }}</div>
+            </div>
+            {% endif %}
+        {% endif %}
+
         {% if calculo.resultado_final.graficos_materiais_svg %}
-        <div class="desenho-wrapper" style="margin-bottom:25px;page-break-inside:avoid;">
+        <div class="desenho-wrapper" style="margin-bottom:25px;">
             <h4 style="text-align:left;border-bottom:2px solid {{ system_config.primary_color|default:'#0d6efd' }};padding-bottom:5px;margin-bottom:15px;">
-                Estado limite resistente — betão e aço
+                Betão e aço — modelos constitutivos
             </h4>
             <div style="max-width:680px;margin:0 auto;text-align:center;">
                 {{ calculo.resultado_final.graficos_materiais_svg|safe }}
             </div>
+            <p style="font-size:8pt;color:#60758a;margin:4px 0;">As curvas constitutivas representadas são referências gráficas dos materiais. O equilíbrio da secção é determinado pelo modelo resistente e pelos parâmetros explicitados na memória de cálculo.</p>
         </div>
         {% endif %}
 
-        <!-- Cálculo Detalhado -->
         {% if calculo.resultado_final.passos %}
         <div class="passo-a-passo" style="width: 100%; box-sizing: border-box;">
-            <h4 style="text-align: left;">Cálculo Detalhado (Passo a Passo)</h4>
+            <h4 style="text-align: left;">Cálculo detalhado — passo a passo</h4>
             <ul>
                 {% for passo in calculo.resultado_final.passos %}
                     <li>
@@ -401,9 +586,6 @@
         </div>
         {% endif %}
 
-        <div class="report-note">
-            Documento gerado pela M.J. Structural Tools v1.2. Os resultados devem ser interpretados no âmbito das hipóteses e limitações do modelo de cálculo implementado.
-        </div>
 
     </div>
 </body>

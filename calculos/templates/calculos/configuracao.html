@@ -1,4 +1,5 @@
 {% extends "calculos/base.html" %}
+{% load calculos_extras %}
 {% load static %}
 
 {% block title %}Configurar Sistema{% endblock %}
@@ -142,10 +143,15 @@
     .save-row { margin-top:26px; }
     .save-row .btn-principal { min-width:270px; }
     .form-error { color:#a1262e; margin-top:8px; font-size:.9rem; }
+    .constructive-grid { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:16px; }
+    .constructive-field label { display:block; margin:0 0 7px; color:#294866; font-size:.82rem; font-weight:700; }
+    .constructive-field input { width:100%; min-height:42px; box-sizing:border-box; }
+    .constructive-note { margin:14px 0 0; color:#6c757d; font-size:.82rem; line-height:1.5; }
     @media (max-width: 780px) {
         .config-grid { grid-template-columns:1fr; }
         .config-card-wide { grid-column:auto; }
         .sidebar-image-layout { grid-template-columns:1fr; }
+        .constructive-grid { grid-template-columns:1fr; }
         .save-row .btn-principal { width:100%; min-width:0; }
     }
 </style>

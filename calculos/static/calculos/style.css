@@ -992,10 +992,10 @@ body.home-page .home-container {
 }
 
 .home-modules {
-    max-width: 1180px;
+    max-width: 980px;
     margin: 0 auto;
     display: grid;
-    grid-template-columns: repeat(3, minmax(0, 1fr));
+    grid-template-columns: repeat(2, minmax(0, 1fr));
     gap: 22px;
 }
 
@@ -1888,7 +1888,7 @@ body.dark-theme .input-value,body.dark-theme .history-primary-data strong,body.d
 
 
 /* ========================================================================== */
-/* V1.2, resultados abaixo dos dados de entrada e memória de cálculo ampliada */
+/* Organização vertical dos resultados e dimensionamento da memória de cálculo. */
 /* ========================================================================== */
 .results-below-input { grid-template-columns:minmax(0,1.38fr) minmax(300px,.62fr); }
 .engineering-main-column { display:grid; gap:20px; min-width:0; }
@@ -1912,7 +1912,7 @@ body.dark-theme .input-value,body.dark-theme .history-primary-data strong,body.d
 .result-options-block p span { color:#294866; font-weight:700; }
 .report-link-inline { margin-top:15px; }
 
-/* Memória de cálculo, dimensão tipográfica reforçada */
+/* Dimensões tipográficas e hierarquia visual da memória de cálculo. */
 .calculation-card { padding:26px !important; }
 .calculation-card .technical-card-heading h2 { font-size:1.22rem; }
 .calculation-steps li { grid-template-columns:40px 1fr; gap:15px; padding:18px 0; }
@@ -1937,7 +1937,7 @@ body.dark-theme .calculation-line { color:#c2d0de; }
     .calculation-line { font-size:.84rem; }
 }
 
-/* Melhorias na visibilidade da Página Inicial */
+/* Contraste e legibilidade dos elementos da página inicial. */
 .home-hero-inner {
     background: rgba(17, 24, 39, 0.65); /* Darker glassmorphism */
     padding: 3.5rem 4rem;
@@ -2028,7 +2028,7 @@ body.dark-theme .calculation-line { color:#c2d0de; }
     color: #9ca3af !important;
 }
 
-/* Melhorias nos Cartões (Cards) e Layout Sobreposto */
+/* Espaçamento dos cartões e disposição do conteúdo sobre o fundo. */
 .home-modules {
     position: relative;
     margin-top: -60px !important;
@@ -2054,3 +2054,399 @@ body.dark-theme .calculation-line { color:#c2d0de; }
     border-top-left-radius: 16px;
     border-top-right-radius: 16px;
 }
+
+/* Pilar em flexão composta, notas auxiliares do formulário e do resultado teórico */
+.form-helper-box {
+    margin-top:12px;
+    padding:10px 12px;
+    border:1px dashed rgba(77,105,132,.25);
+    border-radius:10px;
+    color:#61778e;
+    background:rgba(247,250,253,.62);
+    font-size:.72rem;
+    line-height:1.5;
+}
+body.dark-theme .form-helper-box {
+    color:#b8c7d5;
+    border-color:rgba(255,255,255,.12);
+    background:rgba(255,255,255,.035);
+}
+
+/* Pilar em flexão composta: secção e diagramas do estado resistente final */
+.pilar-section-preview { max-width: 900px; margin: 0 auto; }
+.pilar-section-preview svg { width: 100%; height: auto; max-height: 560px; }
+.pilar-graphics-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; margin-top: 16px; }
+.pilar-graph-card { min-width: 0; padding: 18px; }
+.pilar-graph-svg { overflow-x: auto; }
+.pilar-graph-svg svg { width: 100%; height: auto; min-width: 480px; }
+@media (max-width: 980px) {
+    .pilar-graphics-grid { grid-template-columns: 1fr; }
+}
+@media (max-width: 640px) {
+    .pilar-graph-svg svg { min-width: 420px; }
+}
+
+/* ========================================================================== */
+/* Pilar, revisão integrada da disposição dos resultados                     */
+/* ========================================================================== */
+/*
+ * O cartão de enquadramento pertence apenas ao bloco inicial de dados.
+ * Depois do formulário, os resultados passam a utilizar a largura integral
+ * disponível, tal como a memória de cálculo. Esta opção melhora a leitura dos
+ * diagramas sem alterar qualquer grandeza calculada.
+ */
+.pilar-workbench > .engineering-main-column {
+    display: contents !important;
+}
+
+.pilar-workbench > .engineering-main-column > .input-card {
+    grid-column: 1;
+    grid-row: 1;
+}
+
+.pilar-workbench > .engineering-sidebar-panel {
+    grid-column: 2;
+    grid-row: 1;
+    position: relative !important;
+    top: auto !important;
+    align-self: start;
+}
+
+.pilar-workbench > .engineering-main-column > .result-detail-card,
+.pilar-workbench > .engineering-main-column > .section-card,
+.pilar-workbench > .engineering-main-column > .pilar-graphics-grid,
+.pilar-workbench > .engineering-main-column > .full-width-card {
+    grid-column: 1 / -1 !important;
+    width: 100%;
+    min-width: 0;
+}
+
+/* Cada diagrama do pilar ocupa uma linha completa para preservar legibilidade. */
+.pilar-workbench .pilar-graphics-grid {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 20px;
+    margin-top: 0;
+}
+
+.pilar-workbench .pilar-graph-svg svg,
+.pilar-workbench .section-preview svg,
+.pilar-workbench .materials-visual svg {
+    width: 100%;
+    max-width: 100%;
+    height: auto;
+}
+
+@media (max-width: 980px) {
+    .pilar-workbench > .engineering-main-column > .input-card,
+    .pilar-workbench > .engineering-sidebar-panel,
+    .pilar-workbench > .engineering-main-column > .result-detail-card,
+    .pilar-workbench > .engineering-main-column > .section-card,
+    .pilar-workbench > .engineering-main-column > .pilar-graphics-grid,
+    .pilar-workbench > .engineering-main-column > .full-width-card {
+        grid-column: 1;
+        grid-row: auto;
+    }
+}
+.pilar-workbench .pilar-section-preview,
+.pilar-workbench .materials-visual {
+    max-width: none;
+}
+
+
+/* Pilar, correção de cache e comportamento do cartão de enquadramento. */
+.pilar-workbench .engineering-sidebar-panel {
+    position: relative !important;
+    inset: auto !important;
+    transform: none !important;
+}
+.pilar-workbench > .engineering-main-column > .calculation-result-block,
+.pilar-workbench > .engineering-main-column > .pilar-graphics-grid {
+    grid-column: 1 / -1 !important;
+    max-width: none !important;
+    box-sizing: border-box;
+}
+
+/* Fase de apresentação do dimensionamento da viga: os diagramas ocupam a
+   largura útil do cartão para preservar a leitura das grandezas estruturais. */
+.wide-section-preview {
+    max-width: 900px;
+    margin: 0 auto;
+}
+.wide-section-preview svg {
+    width: 100%;
+    height: auto;
+    max-height: 560px;
+}
+
+
+/* Revisão dos formulários estruturais: alinhamento e agrupamento dos dados. */
+.viga-workbench-organizado > .engineering-main-column > .input-card {
+    width: 100%; max-width: 930px; justify-self: center; box-sizing: border-box;
+}
+.viga-workbench-organizado .engineering-form.mode-form {
+    display: block;
+    width: min(100%, 860px); margin-inline: auto;
+}
+/* O atributo hidden é soberano: a regra antiga display:block!important
+   obrigava a mostrar os dois formulários, ignorando a alternância de modo. */
+.viga-workbench-organizado .beam-mode-card[hidden] {
+    display: none !important;
+}
+.viga-workbench-organizado > .engineering-main-column > .mode-selector-card,
+.viga-workbench-organizado > .engineering-main-column > .beam-mode-card {
+    width: 100%;
+    max-width: 930px;
+    justify-self: center;
+    box-sizing: border-box;
+}
+.viga-workbench-organizado .calculation-mode-selector {
+    display: flex;
+    gap: 10px;
+    flex-wrap: wrap;
+    justify-content: center;
+}
+.viga-workbench-organizado .calculation-mode-selector .mode-btn {
+    flex: 1 1 230px;
+    min-width: 0;
+}
+
+.viga-workbench-organizado .calculation-mode-selector {
+    justify-content: center;
+}
+.pilar-workbench > .engineering-main-column > .input-card {
+    width: 100%; max-width: 930px; justify-self: center; box-sizing: border-box;
+}
+.pilar-workbench #form-pilar { display: block !important; width: min(100%, 860px); margin-inline: auto; }
+.viga-workbench-organizado .grouped-inputs,
+.pilar-workbench .grouped-inputs {
+    padding: 18px 18px 19px;
+    margin: 0 0 16px;
+    border: 1px solid rgba(77, 105, 132, .16);
+    border-radius: 13px;
+    background: rgba(247, 250, 253, .83);
+}
+.viga-workbench-organizado .grouped-inputs:last-of-type,
+.pilar-workbench .grouped-inputs:last-of-type { margin-bottom: 6px; border-bottom: 1px solid rgba(77, 105, 132, .16); }
+.viga-workbench-organizado .grouped-inputs .section-tab-title,
+.pilar-workbench .grouped-inputs .section-tab-title { margin-bottom: 16px; }
+.viga-workbench-organizado .grouped-inputs .field-grid,
+.pilar-workbench .grouped-inputs .field-grid { align-items: start; }
+.viga-workbench-organizado .form-group input,
+.viga-workbench-organizado .form-group select,
+.pilar-workbench .form-group input,
+.pilar-workbench .form-group select {
+    width: 100%; min-width: 0; box-sizing: border-box;
+}
+.viga-workbench-organizado .engineering-actions,
+.pilar-workbench .engineering-actions { max-width: 700px; margin-inline: auto; }
+@media (max-width: 720px) {
+    .viga-workbench-organizado .grouped-inputs,
+    .pilar-workbench .grouped-inputs { padding: 14px 12px; }
+    .viga-workbench-organizado .grouped-inputs .field-grid.two-columns,
+    .pilar-workbench .grouped-inputs .field-grid.two-columns { grid-template-columns: 1fr; }
+}
+
+/* Um dimensionamento concluído usa o mesmo sinal visual dos restantes
+   cálculos terminados. As advertências continuam nos seus próprios campos;
+   o estado interno do cálculo não é alterado por esta apresentação. */
+.result-detail-card.result-partial { border-top: 3px solid #20ad70 !important; }
+.result-detail-card.result-partial .status-dot { color: #20ad70; }
+
+/* Secção e compatibilidade no mesmo SVG, sem alterar a grelha de resultados. */
+.secao-deformacoes-unificada {
+    width: 100%;
+    max-width: 1210px;
+    margin: 0 auto;
+    overflow: hidden;
+}
+.secao-deformacoes-unificada svg {
+    display: block;
+    width: 100%;
+    height: auto;
+    max-width: 100%;
+}
+
+/* Cartão do dimensionamento teórico: áreas de tração e compressão equivalentes. */
+.theoretical-areas-box .theoretical-areas-values {
+    display: flex;
+    flex-direction: column;
+    gap: 7px;
+    margin-top: 5px;
+}
+.theoretical-areas-box .theoretical-area {
+    color: #173f33;
+    font-size: 1.04rem;
+    font-weight: 600;
+    line-height: 1.4;
+}
+.theoretical-areas-box .theoretical-area-total {
+    margin-top: 3px;
+    font-size: 1.14rem;
+    font-weight: 700;
+}
+.result-actions-inline {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 10px;
+    align-items: center;
+}
+
+/* Após executar a viga, os cartões passam a ocupar a mesma largura útil da memória.
+   O cartão lateral de enquadramento mantém-se oculto neste estado. */
+.viga-workbench-organizado.viga-com-resultado {
+    grid-template-columns: minmax(0, 1fr) !important;
+}
+.viga-workbench-organizado.viga-com-resultado > .engineering-main-column {
+    width:100%; max-width:none; min-width:0;
+}
+.viga-workbench-organizado.viga-com-resultado > .engineering-main-column > .mode-selector-card,
+.viga-workbench-organizado.viga-com-resultado > .engineering-main-column > .beam-mode-card,
+.viga-workbench-organizado.viga-com-resultado > .engineering-main-column > .result-detail-card {
+    width:100%; max-width:none; min-width:0; box-sizing:border-box;
+}
+.viga-workbench-organizado.viga-com-resultado .engineering-form.mode-form {
+    width:100%; max-width:none;
+}
+.viga-workbench-organizado.viga-com-resultado > .engineering-sidebar-panel {display:none !important;}
+.result-checks-panel { margin-top:18px; border-top:1px solid #dfe6ed; padding-top:15px; }
+.result-checks-panel h3 {margin:0 0 12px; font-size:1rem; color:#173655;}
+.result-check-row .result-description-value {line-height:1.6;}
+.check-state {display:inline-block; margin-left:10px; white-space:nowrap; font-size:.8rem;}
+.check-pass {color:#167550;} .check-fail {color:#b43f42;} .check-neutral {color:#5f7185;}
+.check-note {display:block; color:#64748b; font-size:.77rem; font-weight:400;}
+body.dark-theme .result-checks-panel h3 {color:#eef5fb;}
+
+/* Revisão de legibilidade e ocupação da área de trabalho.
+   O texto do seletor é opaco e independente do fundo fotográfico. */
+.viga-workbench-organizado .mode-selector-card {
+    background: #fff !important;
+    -webkit-backdrop-filter: none !important;
+    backdrop-filter: none !important;
+}
+.viga-workbench-organizado .mode-selector-card .eyebrow { color:#526780 !important; }
+.viga-workbench-organizado .mode-selector-card h2 { color:#12304d !important; font-weight:750; }
+.viga-workbench-organizado .calculation-mode-selector .mode-btn {
+    font-weight:700;
+    opacity:1 !important;
+    text-shadow:none !important;
+    -webkit-font-smoothing:auto;
+}
+.viga-workbench-organizado .calculation-mode-selector .mode-btn[aria-pressed="false"] {
+    color:#274560 !important;
+    background:#f6f9fc !important;
+    border:1px solid #c3d3e3 !important;
+}
+.viga-workbench-organizado .calculation-mode-selector .mode-btn[aria-pressed="true"] {
+    color:#fff !important;
+    background:#1267e9 !important;
+    border:1px solid #1267e9 !important;
+}
+
+/* A resposta do pilar passa a ocupar a largura integral da memória de cálculo;
+   o cartão informativo só é mostrado antes da submissão do formulário. */
+.pilar-workbench.pilar-com-resultado {
+    grid-template-columns:minmax(0,1fr) !important;
+}
+.pilar-workbench.pilar-com-resultado > .engineering-sidebar-panel,
+.pilar-workbench > .engineering-sidebar-panel[hidden] {
+    display:none !important;
+}
+.pilar-workbench.pilar-com-resultado > .engineering-main-column > .input-card,
+.pilar-workbench.pilar-com-resultado > .engineering-main-column > .result-detail-card,
+.pilar-workbench.pilar-com-resultado > .engineering-main-column > .section-card,
+.pilar-workbench.pilar-com-resultado > .engineering-main-column > .pilar-graphics-grid,
+.pilar-workbench.pilar-com-resultado > .engineering-main-column > .full-width-card {
+    grid-column:1 / -1 !important;
+    width:100% !important;
+    max-width:none !important;
+    min-width:0;
+    box-sizing:border-box;
+}
+.pilar-workbench.pilar-com-resultado #form-pilar {
+    width:100%; max-width:none;
+}
+
+body.dark-theme .viga-workbench-organizado .mode-selector-card {
+    background:#27394d !important;
+}
+body.dark-theme .viga-workbench-organizado .mode-selector-card .eyebrow {color:#bfcede !important;}
+body.dark-theme .viga-workbench-organizado .mode-selector-card h2 {color:#f0f6fd !important;}
+body.dark-theme .viga-workbench-organizado .calculation-mode-selector .mode-btn[aria-pressed="false"] {
+    color:#e6eff8 !important;
+    background:#31475e !important;
+    border-color:#637c94 !important;
+}
+
+/* Seletor de modos: afastamento interno coerente mesmo em cartões opacos.
+   O espaço não deve depender das margens do título ou dos botões. */
+.viga-workbench-organizado .mode-selector-card {
+    padding: 20px 24px 22px !important;
+}
+.viga-workbench-organizado .mode-selector-card .technical-card-heading {
+    margin: 0 0 16px !important;
+}
+.viga-workbench-organizado .mode-selector-card .calculation-mode-selector {
+    width: 100%;
+    gap: 12px;
+}
+@media (max-width: 640px) {
+    .viga-workbench-organizado .mode-selector-card { padding: 16px !important; }
+}
+
+/* Verificações: critério antes da comparação numérica; apresentação sem cálculo adicional. */
+.result-check-row .check-formula {display:block;margin-top:5px;font-size:.85rem;font-weight:600;color:#2b5986;line-height:1.45;}
+.result-check-row .check-comparison {font-weight:600;}
+.engineering-actions .pdf-action {display:inline-flex;align-items:center;justify-content:center;white-space:nowrap;max-width:100%;}
+@media(max-width:850px){.engineering-actions .pdf-action {grid-column:1/-1;}}
+
+/* Ao existir relatório, os três comandos ficam alinhados numa só fila. */
+.engineering-actions:has(.pdf-action) {grid-template-columns:minmax(0,1fr) auto auto;align-items:center;}
+.engineering-actions .pdf-action[hidden] {display:none !important;}
+@media(max-width:940px){.engineering-actions:has(.pdf-action){grid-template-columns:minmax(0,1fr) auto;}.engineering-actions .pdf-action{grid-column:1/-1;}}
+
+/* Cabeçalho institucional: subtítulo completo sem truncagem no desktop. */
+@media(min-width:851px){.app-topbar-copy small{white-space:normal;overflow:visible;text-overflow:clip;max-width:620px;line-height:1.25;}}
+.engineering-actions .pdf-action {margin-top:0;padding:0 12px;min-height:38px;}
+
+
+/* Apresentação de consulta e impressão das memórias de cálculo.
+   Os relatórios autónomos conservam a sua paginação específica. */
+.calculo-rounding-note { display: block; margin: 5px 2px 0; font-size: .73rem; color: #647b8c; }
+@media print {
+    @page { size: A4 portrait; margin: 14mm 13mm 16mm; }
+    html, body, body.app-body { width: 100% !important; min-height: 0 !important; margin: 0 !important;
+        padding: 0 !important; background: #fff !important; color: #172d40 !important; }
+    body.app-body::before, body.app-body::after, .app-stage::before { display: none !important; }
+    .app-shell { display: block !important; min-height: 0 !important; }
+    .app-sidebar, .app-topbar, .page-breadcrumb, .history-toolbar-modern,
+    .engineering-actions, .report-link-inline, .sidebar-toggle,
+    .mobile-sidebar-toggle, .icon-action, .bulk-delete-btn, .history-check,
+    button, .export-svg-btn, .export-btn, .btn-pdf, .btn-limpar,
+    .mode-switch-card, .engineering-sidebar-panel { display: none !important; }
+    .app-main, .app-stage, .app-page-container, .engineering-page,
+    .technical-card, .full-width-card, .result-detail-card {
+        position: static !important; display: block !important;
+        width: 100% !important; max-width: none !important; min-height: 0 !important;
+        margin: 0 !important; box-shadow: none !important; backdrop-filter: none !important;
+        background: #fff !important; border-color: #c7d5e1 !important;
+    }
+    .app-stage, .app-page-container { padding: 0 !important; border: 0 !important; }
+    .engineering-header { break-after: avoid; margin-bottom: 10mm !important; }
+    .technical-card, .result-description-row, .calculation-step, .memory-step,
+    .verification-row, .history-row { break-inside: avoid; page-break-inside: avoid; }
+    .history-table-wrap { overflow: visible !important; }
+    .history-table { width: 100% !important; font-size: 8pt; }
+    .history-table thead { display: table-header-group; }
+    .history-table th:last-child, .history-table td:last-child,
+    .history-table th:first-child, .history-table td:first-child { display: none !important; }
+    svg { max-width: 100% !important; }
+    a { color: inherit !important; text-decoration: none !important; }
+}
+
+/* A entrada construtiva só existe quando a seleção é pedida. */
+.parametros-construtivos-opcionais[hidden] { display: none !important; }
+
+/* Confirmação acessível após eliminar registos do histórico (POST/redirect/GET). */
+.history-feedback { margin: 0 0 1rem; }
+.history-feedback-message { border: 1px solid #b9d7c6; background: #f1faf4; color: #20533a;
+  border-radius: 9px; padding: .8rem 1rem; margin: 0 0 .4rem; }

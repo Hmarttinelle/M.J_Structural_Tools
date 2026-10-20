@@ -9,7 +9,7 @@ urlpatterns = [
     path('', include('calculos.urls')),
 ]
 
-# Esta linha só funciona em modo de DEBUG e serve para que o servidor de 
-# desenvolvimento do Django consiga encontrar e mostrar os ficheiros que carregar.
+# O servidor de desenvolvimento disponibiliza os ficheiros enviados apenas
+# quando o modo de depuração está ativo. Em produção utiliza-se serviço próprio.
 if settings.DEBUG:
     urlpatterns += static(settings.MEDIA_URL, document_root=settings.MEDIA_ROOT)
