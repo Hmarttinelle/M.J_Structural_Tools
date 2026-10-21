@@ -2,7 +2,9 @@
 # Motor de cálculo do pilar em flexão composta com compressão.
 import math
 
-
+# ==============================================================================
+# UTILITÁRIOS
+# ==============================================================================
 
 def _passo(titulo, formula=None, calculo=None):
     """Cria uma etapa estruturada da memória de cálculo."""
@@ -662,19 +664,6 @@ def dimensionar_pilar_flexao_composta(
             "n_candidatos_admissiveis": pesquisa["n_candidatos_admissiveis"],
         },
     }
-
-
-
-
-
-
-
-
-
-
-
-
-
 
 
 def gerar_memoria_calculo_pilar_flexao_composta(resultado_pilar):

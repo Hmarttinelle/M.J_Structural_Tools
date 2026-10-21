@@ -9,13 +9,6 @@ import re
 # ==============================================================================
 
 
-
-
-
-
-
-
-
 def _passo(titulo, formula=None, substituicao=None, resultado=None, observacao=None):
     """
     Cria um item compatível com o quadro 'Cálculo Detalhado (Passo a Passo)'.
@@ -44,19 +37,6 @@ def _passo(titulo, formula=None, substituicao=None, resultado=None, observacao=N
         dados["calculo"] = "<br>".join(partes)
 
     return dados
-
-
-# ==============================================================================
-# VERIFICAÇÃO RESISTENTE
-# ==============================================================================
-
-
-
-
-
-
-
-
 
 
 def gerar_graficos_materiais_svg(f_ck, f_cd, f_yd, E_s, epsilon_c,
@@ -149,24 +129,6 @@ def gerar_graficos_materiais_svg(f_ck, f_cd, f_yd, E_s, epsilon_c,
     text(18, 372, 'Betão: modelo bilinear (εc3/εcu3); equilíbrio pelo bloco retangular equivalente. Aço: lei elasto-plástica.', 12)
     out.append('</svg>')
     return ''.join(out)
-
-
-
-
-# ==============================================================================
-# REPRESENTAÇÃO SVG
-# ==============================================================================
-
-
-
-# ==============================================================================
-# DIMENSIONAMENTO
-# ==============================================================================
-
-
-
-
-
 
 
 # ==============================================================================
@@ -2517,8 +2479,6 @@ def preparar_dimensionamento_teorico(resultado):
         "Áreas de armadura requeridas determinadas."
     )
     return preparar_verificacoes_finais_viga(resultado)
-
-
 
 
 
