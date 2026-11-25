@@ -1306,7 +1306,7 @@ body.dark-theme.home-page .home-footer { color: #91a8be; }
 /* INTERFACE GLOBAL V1.2                                                     */
 /* ========================================================================== */
 :root {
-    --app-sidebar-expanded: 268px;
+    --app-sidebar-expanded: 286px;
     --app-sidebar-collapsed: 78px;
     --app-topbar-height: 78px;
     --app-navy: #061c34;
@@ -1615,7 +1615,7 @@ body.dark-theme .form-group input,body.dark-theme .form-group select,body.dark-t
 .sidebar-backdrop { display:none; }
 
 @media (max-width: 1050px) {
-    :root { --app-sidebar-expanded:240px; }
+    :root { --app-sidebar-expanded:278px; }
     .app-stage { padding:22px; }
     .app-page-container { padding:28px; }
     .app-user-name { display:none; }
@@ -1626,7 +1626,7 @@ body.dark-theme .form-group input,body.dark-theme .form-group select,body.dark-t
     .app-sidebar {
         position:fixed;
         left:0; top:0; bottom:0;
-        width:260px;
+        width:280px;
         transform:translateX(-102%);
         transition:transform .22s ease;
         z-index:100;
