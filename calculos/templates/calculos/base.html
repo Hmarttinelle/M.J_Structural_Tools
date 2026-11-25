@@ -57,13 +57,13 @@
                 <span class="app-nav-icon"><i class="fa-solid fa-house"></i></span>
                 <span class="app-nav-label">Menu Principal</span>
             </a>
-            <a href="{% url 'viga_dimensionamento' %}" class="app-nav-item {% if request.resolver_match.url_name == 'viga_dimensionamento' %}active{% endif %}" title="Dimensionar Viga">
+            <a href="{% url 'viga_dimensionamento' %}" class="app-nav-item {% if request.resolver_match.url_name == 'viga_dimensionamento' %}active{% endif %}" title="Vigas | Flexão Simples">
                 <span class="app-nav-icon app-nav-svg" aria-hidden="true"><svg viewBox="0 0 24 24"><rect x="3" y="9" width="18" height="4" rx="1"/><path d="M6 13 3.5 18h5L6 13Zm12 0L15.5 18h5L18 13Z"/><path d="M2 19h20"/></svg></span>
-                <span class="app-nav-label">Dimensionar Viga</span>
+                <span class="app-nav-label">Vigas | Flexão Simples</span>
             </a>
-            <a href="{% url 'pilar_dimensionamento' %}" class="app-nav-item {% if request.resolver_match.url_name == 'pilar_dimensionamento' %}active{% endif %}" title="Dimensionar Pilar">
+            <a href="{% url 'pilar_dimensionamento' %}" class="app-nav-item {% if request.resolver_match.url_name == 'pilar_dimensionamento' %}active{% endif %}" title="Pilares | Flexão Composta">
                 <span class="app-nav-icon app-nav-svg" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M9 3h6v18H9z"/><path d="M6 3h12M6 21h12"/></svg></span>
-                <span class="app-nav-label">Dimensionar Pilar</span>
+                <span class="app-nav-label">Pilares | Flexão Composta</span>
             </a>
 
 
